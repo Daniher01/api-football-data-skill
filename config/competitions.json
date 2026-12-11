@@ -1,0 +1,54 @@
+{
+  "default_last_n_seasons": 6,
+  "competitions": [
+    { "id": 39, "name": "Premier League", "country": "England", "type": "League", "tier": "top_5_europe" },
+    { "id": 140, "name": "La Liga", "country": "Spain", "type": "League", "tier": "top_5_europe" },
+    { "id": 135, "name": "Serie A", "country": "Italy", "type": "League", "tier": "top_5_europe" },
+    { "id": 78, "name": "Bundesliga", "country": "Germany", "type": "League", "tier": "top_5_europe" },
+    { "id": 61, "name": "Ligue 1", "country": "France", "type": "League", "tier": "top_5_europe" },
+
+    { "id": 40, "name": "Championship", "country": "England", "type": "League", "tier": "second_div_top_5" },
+    { "id": 141, "name": "Segunda División", "country": "Spain", "type": "League", "tier": "second_div_top_5" },
+    { "id": 136, "name": "Serie B", "country": "Italy", "type": "League", "tier": "second_div_top_5" },
+    { "id": 79, "name": "2. Bundesliga", "country": "Germany", "type": "League", "tier": "second_div_top_5" },
+    { "id": 62, "name": "Ligue 2", "country": "France", "type": "League", "tier": "second_div_top_5" },
+
+    { "id": 94, "name": "Primeira Liga", "country": "Portugal", "type": "League", "tier": "europe_bridge" },
+    { "id": 88, "name": "Eredivisie", "country": "Netherlands", "type": "League", "tier": "europe_bridge" },
+    { "id": 144, "name": "Jupiler Pro League", "country": "Belgium", "type": "League", "tier": "europe_bridge" },
+    { "id": 179, "name": "Premiership", "country": "Scotland", "type": "League", "tier": "europe_bridge" },
+    { "id": 203, "name": "Süper Lig", "country": "Turkey", "type": "League", "tier": "europe_bridge" },
+    { "id": 218, "name": "Bundesliga", "country": "Austria", "type": "League", "tier": "europe_bridge" },
+    { "id": 207, "name": "Super League", "country": "Switzerland", "type": "League", "tier": "europe_bridge" },
+    { "id": 119, "name": "Superliga", "country": "Denmark", "type": "League", "tier": "europe_bridge" },
+    { "id": 103, "name": "Eliteserien", "country": "Norway", "type": "League", "tier": "europe_bridge" },
+
+    { "id": 71, "name": "Serie A", "country": "Brazil", "type": "League", "tier": "south_america" },
+    { "id": 72, "name": "Serie B", "country": "Brazil", "type": "League", "tier": "south_america" },
+    { "id": 128, "name": "Liga Profesional Argentina", "country": "Argentina", "type": "League", "tier": "south_america" },
+    { "id": 129, "name": "Primera Nacional", "country": "Argentina", "type": "League", "tier": "south_america" },
+    { "id": 239, "name": "Primera A", "country": "Colombia", "type": "League", "tier": "south_america" },
+    { "id": 265, "name": "Primera División", "country": "Chile", "type": "League", "tier": "south_america" },
+    { "id": 268, "name": "Primera División", "country": "Uruguay", "type": "League", "tier": "south_america" },
+    { "id": 270, "name": "Primera División - Clausura", "country": "Uruguay", "type": "League", "tier": "south_america" },
+    { "id": 242, "name": "Liga Pro", "country": "Ecuador", "type": "League", "tier": "south_america" },
+    { "id": 281, "name": "Primera División", "country": "Peru", "type": "League", "tier": "south_america" },
+    { "id": 250, "name": "Division Profesional - Apertura", "country": "Paraguay", "type": "League", "tier": "south_america" },
+    { "id": 252, "name": "Division Profesional - Clausura", "country": "Paraguay", "type": "League", "tier": "south_america" },
+    { "id": 344, "name": "Primera División", "country": "Bolivia", "type": "League", "tier": "south_america" },
+    { "id": 299, "name": "Primera División", "country": "Venezuela", "type": "League", "tier": "south_america" },
+
+    { "id": 253, "name": "Major League Soccer", "country": "USA", "type": "League", "tier": "north_america" },
+    { "id": 262, "name": "Liga MX", "country": "Mexico", "type": "League", "tier": "north_america" },
+
+    { "id": 98, "name": "J1 League", "country": "Japan", "type": "League", "tier": "asia" },
+    { "id": 307, "name": "Pro League", "country": "Saudi-Arabia", "type": "League", "tier": "asia" },
+
+    { "id": 2, "name": "UEFA Champions League", "country": "World", "type": "Cup", "tier": "continental_cups" },
+    { "id": 3, "name": "UEFA Europa League", "country": "World", "type": "Cup", "tier": "continental_cups" },
+    { "id": 848, "name": "UEFA Europa Conference League", "country": "World", "type": "Cup", "tier": "continental_cups" },
+    { "id": 13, "name": "CONMEBOL Libertadores", "country": "World", "type": "Cup", "tier": "continental_cups" },
+    { "id": 11, "name": "CONMEBOL Sudamericana", "country": "World", "type": "Cup", "tier": "continental_cups" },
+    { "id": 16, "name": "CONCACAF Champions League", "country": "World", "type": "Cup", "tier": "continental_cups" }
+  ]
+}
