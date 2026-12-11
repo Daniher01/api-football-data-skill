@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.env
+data_lake/
+player-stats/
+.pytest_cache/
