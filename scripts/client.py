@@ -31,26 +31,34 @@ class PlanRestrictionError(ApiFootballError):
     """Raised when the API-Football subscription plan restricts the requested resource/season."""
 
 
-def load_api_key(env_var: str = "API_FOOTBALL_KEY", dotenv_path: Path | None = None) -> str | None:
+DEFAULT_API_KEY_ENV_VARS: tuple[str, ...] = ("API_FOOTBALL_API_KEY", "API_FOOTBALL_KEY")
+
+
+def load_api_key(env_var: str | None = None, dotenv_path: Path | None = None) -> str | None:
     """Resolve the API-Football key from environment variables or a local .env file."""
-    key = os.environ.get(env_var, "").strip()
-    if key:
-        return key
+    candidates = (env_var,) if env_var else DEFAULT_API_KEY_ENV_VARS
+    for name in candidates:
+        key = os.environ.get(name, "").strip()
+        if key:
+            return key
 
     env_file = dotenv_path if dotenv_path is not None else Path.cwd() / ".env"
     if not env_file.is_file():
         return None
 
     try:
+        parsed: dict[str, str] = {}
         for raw_line in env_file.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
-            if k.strip() == env_var:
-                cleaned = v.strip().strip('"').strip("'")
-                if cleaned:
-                    return cleaned
+            cleaned = v.strip().strip('"').strip("'")
+            if cleaned:
+                parsed[k.strip()] = cleaned
+        for name in candidates:
+            if name in parsed:
+                return parsed[name]
     except OSError:
         return None
 
@@ -80,6 +88,8 @@ class ApiFootballClient:
     cache_dir: Path = field(default_factory=lambda: DEFAULT_CACHE_DIR)
     use_cache: bool = True
     wait_on_minute_limit: bool = True
+    min_delay: float = 0.0
+    min_remaining_day: int = 1
     max_retries: int = 2
     failure_threshold: int = 3
     timeout: int = 30
@@ -121,11 +131,16 @@ class ApiFootballClient:
     def _write_cache(self, path: Path, payload: dict[str, Any]) -> None:
         if not self.use_cache:
             return
+        tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_path, path)
         except OSError:
-            pass
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     @staticmethod
     def _parse_int_header(headers: Any, name: str) -> int | None:
@@ -153,27 +168,32 @@ class ApiFootballClient:
                 f"Circuit breaker is open: {self.state.circuit_reason or 'previous quota/server error'}."
             )
 
-        if self.state.remaining_day is not None and self.state.remaining_day <= 1:
+        if self.state.remaining_day is not None and self.state.remaining_day <= self.min_remaining_day:
             self.state.circuit_open = True
             self.state.circuit_reason = (
-                f"Daily API-Football quota nearly exhausted (remaining_day={self.state.remaining_day})."
+                f"Daily API-Football quota safety margin reached "
+                f"(remaining_day={self.state.remaining_day} <= min_remaining_day={self.min_remaining_day})."
             )
             raise CircuitBreakerOpenError(self.state.circuit_reason)
 
-        if self.state.remaining_min is not None and self.state.remaining_min <= 0:
+        if self.state.remaining_min is not None and self.state.remaining_min <= 2:
             if self.wait_on_minute_limit:
                 elapsed = time.monotonic() - self.state.last_request_ts if self.state.last_request_ts else 0.0
                 wait_seconds = max(1.0, min(62.0, 62.0 - elapsed))
                 print(
-                    f"[rate-limit] Per-minute quota reached (remaining_min=0). "
+                    f"[rate-limit] Per-minute quota near limit (remaining_min={self.state.remaining_min}). "
                     f"Sleeping {wait_seconds:.1f}s for window reset...",
                     file=sys.stderr,
+                    flush=True,
                 )
                 time.sleep(wait_seconds)
                 self.state.remaining_min = None
             else:
                 self.state.circuit_open = True
-                self.state.circuit_reason = "Per-minute API-Football quota reached and wait_on_minute_limit=False."
+                self.state.circuit_reason = (
+                    f"Per-minute API-Football quota near limit (remaining_min={self.state.remaining_min}) "
+                    f"and wait_on_minute_limit=False."
+                )
                 raise CircuitBreakerOpenError(self.state.circuit_reason)
 
     @staticmethod
@@ -237,6 +257,11 @@ class ApiFootballClient:
         attempt = 0
         while True:
             self._check_circuit_before_request()
+            if self.min_delay > 0 and self.state.last_request_ts > 0:
+                elapsed = time.monotonic() - self.state.last_request_ts
+                remaining_wait = self.min_delay - elapsed
+                if remaining_wait > 0:
+                    time.sleep(remaining_wait)
             try:
                 self.state.last_request_ts = time.monotonic()
                 _status, headers, raw_body = self._http_get(url)
@@ -340,11 +365,29 @@ class ApiFootballClient:
         payload = self.get("/injuries", {"player": player_id, "season": season})
         return payload.get("response", []) or []
 
-    def get_team_statistics(self, team_id: int, league_id: int, season: int) -> dict[str, Any]:
-        """Fetch /teams/statistics?team=<team_id>&league=<league_id>&season=<season>."""
-        payload = self.get(
+    def get_team_statistics_raw(self, team_id: int, league_id: int, season: int) -> dict[str, Any]:
+        """Fetch raw /teams/statistics?team=<team_id>&league=<league_id>&season=<season> payload."""
+        return self.get(
             "/teams/statistics",
             {"team": team_id, "league": league_id, "season": season},
         )
+
+    def get_team_statistics(self, team_id: int, league_id: int, season: int) -> dict[str, Any]:
+        """Fetch /teams/statistics?team=<team_id>&league=<league_id>&season=<season>."""
+        payload = self.get_team_statistics_raw(team_id=team_id, league_id=league_id, season=season)
         resp = payload.get("response")
         return resp if isinstance(resp, dict) else {}
+
+    def get_league_players_page(self, league_id: int, season: int, page: int = 1) -> dict[str, Any]:
+        """Fetch raw /players?league=<league_id>&season=<season>&page=<page> payload."""
+        return self.get(
+            "/players",
+            {"league": league_id, "season": season, "page": page},
+        )
+
+    def get_league_injuries(self, league_id: int, season: int) -> dict[str, Any]:
+        """Fetch raw /injuries?league=<league_id>&season=<season> payload."""
+        return self.get(
+            "/injuries",
+            {"league": league_id, "season": season},
+        )
