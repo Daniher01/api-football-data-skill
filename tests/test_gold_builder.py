@@ -113,8 +113,8 @@ class TestGoldSchemaAndConfig(unittest.TestCase):
         text = DATA_DICTIONARY_PATH.read_text(encoding="utf-8")
         dict_columns = re.findall(r"^\|\s*`([a-z0-9_]+)`\s*\|", text, flags=re.MULTILINE)
 
-        self.assertEqual(len(dict_columns), 96)
-        self.assertEqual(len(BY_SEASON_COLUMNS), 96)
+        self.assertEqual(len(dict_columns), 101)
+        self.assertEqual(len(BY_SEASON_COLUMNS), 101)
         self.assertEqual(BY_SEASON_COLUMNS, dict_columns)
 
         # Verify exact positions of identity columns and absence of activity_status_identity
@@ -130,7 +130,7 @@ class TestGoldSchemaAndConfig(unittest.TestCase):
         self.assertEqual(cfg["active_season"], 2026)
         self.assertEqual(cfg["active_season_label"], "2026-2027")
         self.assertEqual(cfg["default_last_n_seasons"], 6)
-        self.assertEqual(len(cfg["competitions"]), 43)
+        self.assertEqual(len(cfg["competitions"]), 62)
 
 
 class TestBuildGoldLake(unittest.TestCase):

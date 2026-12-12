@@ -88,6 +88,7 @@ Especificación del dataset final agregado a nivel **`jugador-club-temporada`** 
 | `penalties_won_offensive` | API (`penalty.won`) | Penales provocados |
 | `penalties_scored_offensive` | API (`penalty.scored`) | Penales anotados |
 | `penalties_missed_offensive` | API (`penalty.missed`) | Penales fallados |
+| `penalties_missed_inv_offensive` | Calculado (`-penalties_missed`) | Penales fallados invertido (más alto = mejor, listo para Z-score/modelos) |
 
 ---
 
@@ -110,15 +111,19 @@ Especificación del dataset final agregado a nivel **`jugador-club-temporada`** 
 | `duels_won_pct_defensive` | Calculado (`duels_won / duels_total * 100`) | Porcentaje de duelos ganados |
 | `dribbled_past_defensive` | API (`dribbles.past`) | Veces superado por regate rival |
 | `dribbled_past_p90_defensive` | Calculado (`past / min * 90`) | Veces regateado por 90 minutos |
+| `dribbled_past_p90_inv_defensive` | Calculado (`-dribbled_past_p90`) | Veces regateado por 90 invertido (más alto = mejor) |
 | `fouls_committed_defensive` | API (`fouls.committed`) | Faltas cometidas |
 | `fouls_committed_p90_defensive` | Calculado (`committed / min * 90`) | Faltas cometidas por 90 minutos |
+| `fouls_committed_p90_inv_defensive` | Calculado (`-fouls_committed_p90`) | Faltas cometidas por 90 invertido (más alto = mejor) |
 | `penalties_committed_defensive` | API (`penalty.commited`) | Penales cometidos |
 | `yellow_cards_defensive` | API (`cards.yellow`) | Tarjetas amarillas |
 | `yellow_cards_p90_defensive` | Calculado (`yellow / min * 90`) | Tarjetas amarillas por 90 minutos |
+| `yellow_cards_p90_inv_defensive` | Calculado (`-yellow_cards_p90`) | Tarjetas amarillas por 90 invertido (más alto = mejor) |
 | `yellowred_cards_defensive` | API (`cards.yellowred`) | Expulsiones por doble amarilla |
 | `red_cards_defensive` | API (`cards.red`) | Tarjetas rojas directas |
 | `goals_conceded_defensive` | API (`goals.conceded`) | Goles encajados *(porteros)* |
 | `goals_conceded_p90_defensive` | Calculado (`conceded / min * 90`) | Goles encajados por 90 minutos *(porteros)* |
+| `goals_conceded_p90_inv_defensive` | Calculado (`-goals_conceded_p90`) | Goles encajados por 90 invertido (más alto = mejor) |
 | `saves_defensive` | API (`goals.saves`) | Paradas realizadas *(porteros)* |
 | `saves_p90_defensive` | Calculado (`saves / min * 90`) | Paradas por 90 minutos *(porteros)* |
 | `penalties_saved_defensive` | API (`penalty.saved`) | Penales atajados *(porteros)* |
