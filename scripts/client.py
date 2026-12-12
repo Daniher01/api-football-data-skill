@@ -323,16 +323,17 @@ class ApiFootballClient:
 
                 raise ApiFootballError(f"HTTP {status} error on {ep}: {exc.reason}") from exc
 
-            except urllib.error.URLError as exc:
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                reason = getattr(exc, "reason", str(exc))
                 self.state.consecutive_failures += 1
                 if self.state.consecutive_failures >= self.failure_threshold:
-                    self._open_circuit(f"Network error threshold reached: {exc.reason}")
+                    self._open_circuit(f"Network error threshold reached: {reason}")
                     raise CircuitBreakerOpenError(self.state.circuit_reason) from exc
                 if attempt < self.max_retries:
                     attempt += 1
                     time.sleep(2.0 ** attempt)
                     continue
-                raise ApiFootballError(f"Network error on {ep}: {exc.reason}") from exc
+                raise ApiFootballError(f"Network error on {ep}: {reason}") from exc
 
     # --- High-level API-Football v3 endpoint helpers ---
 
