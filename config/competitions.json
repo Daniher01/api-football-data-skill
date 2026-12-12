@@ -51,6 +51,28 @@
     { "id": 848, "name": "UEFA Europa Conference League", "country": "World", "type": "Cup", "tier": "continental_cups" },
     { "id": 13, "name": "CONMEBOL Libertadores", "country": "World", "type": "Cup", "tier": "continental_cups" },
     { "id": 11, "name": "CONMEBOL Sudamericana", "country": "World", "type": "Cup", "tier": "continental_cups" },
-    { "id": 16, "name": "CONCACAF Champions League", "country": "World", "type": "Cup", "tier": "continental_cups" }
+    { "id": 16, "name": "CONCACAF Champions League", "country": "World", "type": "Cup", "tier": "continental_cups" },
+    { "id": 17, "name": "AFC Champions League Elite", "country": "World", "type": "Cup", "tier": "continental_cups" },
+
+    { "id": 162, "name": "Primera División", "country": "Costa-Rica", "type": "League", "tier": "central_america" },
+    { "id": 234, "name": "Liga Nacional", "country": "Honduras", "type": "League", "tier": "central_america" },
+    { "id": 339, "name": "Liga Nacional", "country": "Guatemala", "type": "League", "tier": "central_america" },
+    { "id": 370, "name": "Primera Division", "country": "El-Salvador", "type": "League", "tier": "central_america" },
+    { "id": 304, "name": "Liga Panameña de Fútbol", "country": "Panama", "type": "League", "tier": "central_america" },
+    { "id": 396, "name": "Primera Division", "country": "Nicaragua", "type": "League", "tier": "central_america" },
+
+    { "id": 197, "name": "Super League 1", "country": "Greece", "type": "League", "tier": "europe_secondary" },
+    { "id": 210, "name": "HNL", "country": "Croatia", "type": "League", "tier": "europe_secondary" },
+    { "id": 106, "name": "Ekstraklasa", "country": "Poland", "type": "League", "tier": "europe_secondary" },
+    { "id": 345, "name": "Czech Liga", "country": "Czech-Republic", "type": "League", "tier": "europe_secondary" },
+    { "id": 286, "name": "Super Liga", "country": "Serbia", "type": "League", "tier": "europe_secondary" },
+    { "id": 283, "name": "Liga I", "country": "Romania", "type": "League", "tier": "europe_secondary" },
+    { "id": 113, "name": "Allsvenskan", "country": "Sweden", "type": "League", "tier": "europe_secondary" },
+
+    { "id": 292, "name": "K League 1", "country": "South-Korea", "type": "League", "tier": "asia" },
+    { "id": 188, "name": "A-League", "country": "Australia", "type": "League", "tier": "asia" },
+    { "id": 305, "name": "Stars League", "country": "Qatar", "type": "League", "tier": "asia" },
+    { "id": 301, "name": "Pro League", "country": "United-Arab-Emirates", "type": "League", "tier": "asia" },
+    { "id": 169, "name": "Super League", "country": "China", "type": "League", "tier": "asia" }
   ]
 }
