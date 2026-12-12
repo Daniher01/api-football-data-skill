@@ -37,10 +37,8 @@ class BuildSummary:
 
     total_rows: int
     unique_players: int
-    active_players: int
-    inactive_or_retired_players: int
-    active_rows: int
-    inactive_or_retired_rows: int
+    in_current_season_players: int
+    in_current_season_rows: int
     seasons_covered: list[int]
     elo_matched_rows: int
     elo_match_rate_pct: float
@@ -289,16 +287,12 @@ def build_gold_lake(
     injuries_index, seasons_with_injuries = load_injuries_index(raw_dir)
     team_stats_index = load_team_statistics_index(raw_dir)
 
-    # Compute global last_season_seen per player (where appearances > 0 or minutes > 0)
-    last_season_by_player: dict[int, int] = {}
-    for pid, rows in comp_rows_by_player.items():
-        active_seasons = [
-            r["season_identity"]
-            for r in rows
-            if r["appearances_participation"] > 0 or r["minutes_participation"] > 0
-        ]
-        if active_seasons:
-            last_season_by_player[pid] = max(active_seasons)
+    # Compute global last_season_seen per player across ALL competition/season records
+    last_season_by_player: dict[int, int] = {
+        pid: max(r["season_identity"] for r in rows)
+        for pid, rows in comp_rows_by_player.items()
+        if rows
+    }
 
     elo_client: ClubEloClient | None = None
     if not skip_elo:
@@ -312,10 +306,9 @@ def build_gold_lake(
     tmp_path = out_file.with_name(f".{out_file.name}.{os.getpid()}.tmp")
 
     total_rows = 0
-    active_rows = 0
-    inactive_or_retired_rows = 0
-    active_players_set: set[int] = set()
-    inactive_players_set: set[int] = set()
+    in_current_season_rows = 0
+    unique_players_set: set[int] = set()
+    in_current_season_players_set: set[int] = set()
     seasons_seen: set[int] = set()
     elo_matched_rows = 0
 
@@ -374,15 +367,13 @@ def build_gold_lake(
                         {col: ("" if out_row.get(col) is None else out_row.get(col)) for col in BY_SEASON_COLUMNS}
                     )
                     total_rows += 1
+                    unique_players_set.add(pid)
                     seasons_seen.add(out_row["season_identity"])
                     if out_row.get("team_elo_elo") is not None:
                         elo_matched_rows += 1
-                    if out_row.get("activity_status_identity") == "active":
-                        active_rows += 1
-                        active_players_set.add(pid)
-                    else:
-                        inactive_or_retired_rows += 1
-                        inactive_players_set.add(pid)
+                    if out_row.get("is_current_season_identity") is True:
+                        in_current_season_rows += 1
+                        in_current_season_players_set.add(pid)
 
         os.replace(tmp_path, out_file)
     except BaseException:
@@ -397,11 +388,9 @@ def build_gold_lake(
 
     return BuildSummary(
         total_rows=total_rows,
-        unique_players=len(active_players_set | inactive_players_set),
-        active_players=len(active_players_set),
-        inactive_or_retired_players=len(inactive_players_set),
-        active_rows=active_rows,
-        inactive_or_retired_rows=inactive_or_retired_rows,
+        unique_players=len(unique_players_set),
+        in_current_season_players=len(in_current_season_players_set),
+        in_current_season_rows=in_current_season_rows,
         seasons_covered=sorted(seasons_seen),
         elo_matched_rows=elo_matched_rows,
         elo_match_rate_pct=elo_rate,
@@ -420,9 +409,8 @@ def print_quality_report(summary: BuildSummary, active_season: int) -> None:
     print(
         f"Gold lake built: {summary.out_file} ({_format_bytes(summary.out_file_bytes)})\n"
         f"  - Active season: {active_season} ({active_season}-{active_season + 1})\n"
-        f"  - Total rows: {summary.total_rows} | Unique players: {summary.unique_players}\n"
-        f"  - Player status: active={summary.active_players} ({summary.active_rows} rows) | "
-        f"inactive_or_retired={summary.inactive_or_retired_players} ({summary.inactive_or_retired_rows} rows)\n"
+        f"  - Rows: {summary.total_rows} | Unique players: {summary.unique_players} | "
+        f"In current season: {summary.in_current_season_players} players ({summary.in_current_season_rows} rows)\n"
         f"  - Seasons covered: {seasons_str}\n"
         f"  - ClubElo match rate: {summary.elo_match_rate_pct:.2f}% "
         f"({summary.elo_matched_rows}/{summary.total_rows} rows)",

@@ -54,10 +54,12 @@ def _make_stat(
     lineups: int,
     minutes: int,
     rating: str | None,
+    bench: int | None = None,
     goals: int = 0,
     assists: int = 0,
     yellow: int = 0,
 ) -> dict:
+    bench_val = bench if bench is not None else max(0, appearances - lineups)
     return {
         "team": {"id": team_id, "name": team_name},
         "league": {
@@ -74,7 +76,7 @@ def _make_stat(
             "rating": rating,
             "captain": False,
         },
-        "substitutes": {"in": max(0, appearances - lineups), "out": 2, "bench": max(0, appearances - lineups)},
+        "substitutes": {"in": max(0, appearances - lineups), "out": 2, "bench": bench_val},
         "shots": {"total": goals * 4, "on": goals * 2},
         "goals": {"total": goals, "assists": assists, "conceded": 0, "saves": None},
         "passes": {"total": minutes // 2, "key": assists * 3},
@@ -115,12 +117,13 @@ class TestGoldSchemaAndConfig(unittest.TestCase):
         self.assertEqual(len(BY_SEASON_COLUMNS), 96)
         self.assertEqual(BY_SEASON_COLUMNS, dict_columns)
 
-        # Verify exact positions of the 3 new identity columns
+        # Verify exact positions of identity columns and absence of activity_status_identity
         self.assertEqual(BY_SEASON_COLUMNS[0], "record_id_identity")
-        self.assertEqual(BY_SEASON_COLUMNS[1], "player_id_identity")
+        self.assertEqual(BY_SEASON_COLUMNS[1], "record_label_identity")
+        self.assertEqual(BY_SEASON_COLUMNS[2], "player_id_identity")
         idx_current = BY_SEASON_COLUMNS.index("is_current_season_identity")
         self.assertEqual(BY_SEASON_COLUMNS[idx_current + 1], "last_season_seen_identity")
-        self.assertEqual(BY_SEASON_COLUMNS[idx_current + 2], "activity_status_identity")
+        self.assertNotIn("activity_status_identity", BY_SEASON_COLUMNS)
 
     def test_competitions_config_active_season_metadata(self) -> None:
         cfg = json.loads(COMPETITIONS_CONFIG_PATH.read_text(encoding="utf-8"))
@@ -259,6 +262,36 @@ class TestBuildGoldLake(unittest.TestCase):
             {"response": [p200_2023_liga]},
         )
 
+        # Zero-minute / zero-appearance player (ID 300): only seen on bench in 2022
+        p300_2022_buli = _make_player_entry(
+            player_id=300,
+            name="L. Unbehaun",
+            birth_date="2001-02-27",
+            nationality="Germany",
+            stats=[
+                _make_stat(
+                    team_id=165,
+                    team_name="Borussia Dortmund",
+                    league_id=78,
+                    league_name="Bundesliga",
+                    league_country="Germany",
+                    season=2022,
+                    appearances=0,
+                    lineups=0,
+                    minutes=0,
+                    rating=None,
+                    bench=5,
+                    goals=0,
+                    assists=0,
+                    yellow=0,
+                )
+            ],
+        )
+        _write_json(
+            raw_dir / "season=2022" / "league=78_bundesliga" / "players_pages" / "page_001.json",
+            {"response": [p300_2022_buli]},
+        )
+
         # Injuries for 2026 (including a duplicate fixture_id=9001 across La Liga and UCL)
         _write_json(
             raw_dir / "season=2026" / "league=140_la-liga" / "injuries.json",
@@ -335,15 +368,15 @@ class TestBuildGoldLake(unittest.TestCase):
                 elo_cache_dir=elo_cache_dir,
             )
 
-            # 3 player-club-season rows: (100, 529, 2025), (100, 529, 2026), (200, 541, 2023)
-            self.assertEqual(summary.total_rows, 3)
-            self.assertEqual(summary.unique_players, 2)
-            self.assertEqual(summary.active_players, 1)
-            self.assertEqual(summary.inactive_or_retired_players, 1)
-            self.assertEqual(summary.seasons_covered, [2023, 2025, 2026])
-            # 2 of 3 rows have Elo snapshots cached (2023 and 2026; 2025 not cached)
+            # 4 player-club-season rows: (100, 529, 2025), (100, 529, 2026), (200, 541, 2023), (300, 165, 2022)
+            self.assertEqual(summary.total_rows, 4)
+            self.assertEqual(summary.unique_players, 3)
+            self.assertEqual(summary.in_current_season_players, 1)
+            self.assertEqual(summary.in_current_season_rows, 1)
+            self.assertEqual(summary.seasons_covered, [2022, 2023, 2025, 2026])
+            # 2 of 4 rows have Elo snapshots cached (2023 and 2026; 2022 and 2025 not cached)
             self.assertEqual(summary.elo_matched_rows, 2)
-            self.assertAlmostEqual(summary.elo_match_rate_pct, 66.67, places=2)
+            self.assertAlmostEqual(summary.elo_match_rate_pct, 50.0, places=2)
 
             # Verify no leftover .tmp files
             tmp_files = list(out_file.parent.glob("*.tmp"))
@@ -354,13 +387,17 @@ class TestBuildGoldLake(unittest.TestCase):
                 self.assertEqual(reader.fieldnames, BY_SEASON_COLUMNS)
                 rows = {row["record_id_identity"]: row for row in reader}
 
-            self.assertEqual(set(rows.keys()), {"100_529_2025", "100_529_2026", "200_541_2023"})
+            self.assertEqual(
+                set(rows.keys()),
+                {"100_529_2025", "100_529_2026", "200_541_2023", "300_165_2022"},
+            )
 
-            # Check active player in 2026 (La Liga + UCL merged, duplicate stats.json ignored)
+            # Check current-season player in 2026 (La Liga + UCL merged, duplicate stats.json ignored)
             r_2026 = rows["100_529_2026"]
+            self.assertEqual(r_2026["record_label_identity"], "Pedri | Barcelona | 2026")
             self.assertEqual(r_2026["is_current_season_identity"], "True")
             self.assertEqual(r_2026["last_season_seen_identity"], "2026")
-            self.assertEqual(r_2026["activity_status_identity"], "active")
+            self.assertNotIn("activity_status_identity", r_2026)
             self.assertEqual(r_2026["primary_league_identity"], "La Liga")
             self.assertEqual(r_2026["competitions_count_identity"], "2")
             # Appearances = 20 (Liga) + 10 (UCL) = 30 (NOT 50 from duplicate stats.json!)
@@ -387,18 +424,26 @@ class TestBuildGoldLake(unittest.TestCase):
             self.assertEqual(r_2026["league_avg_elo_elo"], "1850.0")
             self.assertEqual(r_2026["team_vs_league_elo_diff_elo"], "50.0")
 
-            # Check active player's prior season (2025): not current season, still active overall
+            # Check player 100's prior season (2025): not current season, global last_season_seen is 2026
             r_2025 = rows["100_529_2025"]
+            self.assertEqual(r_2025["record_label_identity"], "Pedri | Barcelona | 2025")
             self.assertEqual(r_2025["is_current_season_identity"], "False")
             self.assertEqual(r_2025["last_season_seen_identity"], "2026")
-            self.assertEqual(r_2025["activity_status_identity"], "active")
 
-            # Check retired/inactive player (last seen 2023 < 2026 - 1)
+            # Check player 200 (last seen 2023)
             r_2023 = rows["200_541_2023"]
+            self.assertEqual(r_2023["record_label_identity"], "Veteran Player | Real Madrid | 2023")
             self.assertEqual(r_2023["is_current_season_identity"], "False")
             self.assertEqual(r_2023["last_season_seen_identity"], "2023")
-            self.assertEqual(r_2023["activity_status_identity"], "inactive_or_retired")
             self.assertEqual(r_2023["team_elo_elo"], "1950.0")
+
+            # Check 0-minute / 0-appearance player (ID 300): kept in Gold with non-empty last_season_seen=2022
+            r_2022 = rows["300_165_2022"]
+            self.assertEqual(r_2022["record_label_identity"], "L. Unbehaun | Borussia Dortmund | 2022")
+            self.assertEqual(r_2022["is_current_season_identity"], "False")
+            self.assertEqual(r_2022["last_season_seen_identity"], "2022")
+            self.assertEqual(r_2022["appearances_participation"], "0")
+            self.assertEqual(r_2022["minutes_participation"], "0")
 
     def test_cli_entrypoint_with_active_season_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -417,7 +462,7 @@ class TestBuildGoldLake(unittest.TestCase):
                     "--config",
                     str(COMPETITIONS_CONFIG_PATH),
                     "--active-season",
-                    "2024",
+                    "2023",
                     "--skip-elo",
                 ]
             )
@@ -427,8 +472,10 @@ class TestBuildGoldLake(unittest.TestCase):
             with out_file.open("r", encoding="utf-8", newline="") as fh:
                 rows = {row["record_id_identity"]: row for row in csv.DictReader(fh)}
 
-            # With active_season=2024, player 200 (last_season_seen=2023 >= 2024 - 1) is active!
-            self.assertEqual(rows["200_541_2023"]["activity_status_identity"], "active")
+            # With active_season=2023, ONLY season 2023 has is_current_season_identity == True
+            self.assertEqual(rows["200_541_2023"]["is_current_season_identity"], "True")
+            self.assertEqual(rows["100_529_2026"]["is_current_season_identity"], "False")
+            self.assertEqual(rows["300_165_2022"]["last_season_seen_identity"], "2022")
             self.assertEqual(rows["200_541_2023"]["team_elo_elo"], "")
 
 

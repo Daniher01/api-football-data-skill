@@ -283,6 +283,8 @@ class TestAggregatorMath(unittest.TestCase):
         comp_rows = extract_competition_rows(payload)
         season_rows = aggregate_by_season(comp_rows)
         self.assertEqual(len(season_rows), 1)
+        self.assertEqual(season_rows[0]["record_label_identity"], "Bench Player | Club X | 2024")
+        self.assertEqual(season_rows[0]["last_season_seen_identity"], 2024)
         self.assertIsNone(season_rows[0]["goals_p90_offensive"])
         self.assertIsNone(season_rows[0]["tackles_total_p90_defensive"])
         self.assertIsNone(season_rows[0]["rating_weighted_participation"])

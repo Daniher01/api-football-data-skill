@@ -39,9 +39,11 @@ El script `scripts/build_gold_lake.py` recorre la capa Bronze de forma completam
 
 ## 2. Clave primaria y granularidad
 
-La tabla maestra tiene granularidad estricta **`1 fila = 1 jugador × 1 club × 1 temporada`**, identificada por la clave primaria determinista:
+La tabla maestra tiene granularidad estricta **`1 fila = 1 jugador × 1 club × 1 temporada`**, identificada por la clave primaria determinista y su etiqueta legible:
 
 $$\text{record\_id\_identity} = \texttt{"\{player\_id\}\_\{team\_id\}\_\{season\}"}$$
+
+$$\text{record\_label\_identity} = \texttt{"\{player\_name\} | \{team\_name\} | \{season\}"}$$
 
 ### 2.1 Combinación de competiciones oficiales del mismo club-temporada
 
@@ -142,7 +144,7 @@ La resolución de nombres utiliza coincidencia exacta, tabla de alias curados (`
 
 ---
 
-## 4. Temporada activa, estado de actividad y sincronización anual
+## 4. Temporada activa, trazabilidad temporal y sincronización anual
 
 ### 4.1 Gobernanza desde `config/competitions.json`
 
@@ -156,16 +158,12 @@ El archivo `config/competitions.json` define de forma explícita la temporada ac
 }
 ```
 
-Este valor gobierna dos variables clave de identidad en la capa Gold:
+Este valor, junto con el histórico completo por jugador, gobierna dos variables clave de identidad temporal en la capa Gold:
 
 1. **`is_current_season_identity`**: booleano calculado como $\text{season\_identity} == \text{active\_season}$. Permite distinguir en análisis longitudinales las temporadas cerradas (`False`) de la temporada todavía en disputa (`True`, con volumen parcial de partidos).
-2. **`last_season_seen_identity` y `activity_status_identity`**:
-   - Para cada `player_id`, se calcula la última temporada en la que registró participación efectiva:
-     $$\text{last\_season\_seen}(p) = \max\left\{\, s \;\middle|\; \text{appearances}_{p,s} > 0 \;\lor\; \text{minutes}_{p,s} > 0 \,\right\}$$
-   - El estado de actividad se clasifica como:
-     $$\text{activity\_status}(p) = \begin{cases} \texttt{"active"} & \text{si } \text{last\_season\_seen}(p) \ge \text{active\_season} - 1 \\ \texttt{"inactive\_or\_retired"} & \text{en caso contrario} \end{cases}$$
-
-El margen de tolerancia de 1 temporada ($\text{active\_season} - 1$) evita clasificar falsamente como retirados a jugadores cuya liga local tiene calendario distinto, que aún no debutan en el inicio del curso activo o que atraviesan una lesión de larga duración.
+2. **`last_season_seen_identity`**: para cada `player_id`, se calcula la última temporada presente en el dataset considerando **todos** sus registros de competición y temporada (sin excluir filas con 0 apariciones o 0 minutos):
+   $$\text{last\_season\_seen}(p) = \max\left\{\, s \;\middle|\; (p, s) \in \text{Gold} \,\right\}$$
+   Al no filtrar registros de 0 minutos ni de la tabla Gold ni del cálculo de `last_season_seen_identity`, todo jugador presente en el CSV cuenta siempre con un valor no nulo que indica su temporada más reciente observada.
 
 ### 4.2 Flujo operativo de sincronización anual
 
@@ -189,7 +187,7 @@ python3 scripts/build_gold_lake.py
    ```bash
    python3 scripts/fetch_league_harvest.py --seasons 2027
    ```
-3. Regenerar la tabla maestra Gold de forma 100 % offline (actualizando automáticamente `is_current_season_identity`, `last_season_seen_identity` y `activity_status_identity` para todo el histórico):
+3. Regenerar la tabla maestra Gold de forma 100 % offline (actualizando automáticamente `is_current_season_identity` y `last_season_seen_identity` para todo el histórico):
    ```bash
    python3 scripts/build_gold_lake.py
    ```

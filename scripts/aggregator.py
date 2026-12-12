@@ -11,6 +11,7 @@ from typing import Any
 BY_SEASON_COLUMNS: list[str] = [
     # 1. Identity (_identity)
     "record_id_identity",
+    "record_label_identity",
     "player_id_identity",
     "player_name_identity",
     "birth_date_identity",
@@ -20,7 +21,6 @@ BY_SEASON_COLUMNS: list[str] = [
     "season_identity",
     "is_current_season_identity",
     "last_season_seen_identity",
-    "activity_status_identity",
     "team_id_identity",
     "team_name_identity",
     "primary_league_identity",
@@ -604,11 +604,10 @@ def aggregate_by_season(
             pid = row.get("player_id_identity")
             if pid is None:
                 continue
-            if row["appearances_participation"] > 0 or row["minutes_participation"] > 0:
-                season_val = row["season_identity"]
-                prev = computed_last_season.get(pid)
-                if prev is None or season_val > prev:
-                    computed_last_season[pid] = season_val
+            season_val = row["season_identity"]
+            prev = computed_last_season.get(pid)
+            if prev is None or season_val > prev:
+                computed_last_season[pid] = season_val
         last_season_map = computed_last_season
     else:
         last_season_map = last_season_by_player
@@ -701,17 +700,16 @@ def aggregate_by_season(
             for r in items
         }
 
-        last_season_seen = last_season_map.get(player_id) if player_id is not None else None
-        activity_status = (
-            "active"
-            if last_season_seen is not None and last_season_seen >= active_season - 1
-            else "inactive_or_retired"
-        )
+        last_season_seen = last_season_map.get(player_id, season) if player_id is not None else season
         record_id = f"{player_id}_{team_id}_{season}"
+        player_name = primary["player_name_identity"] or ""
+        team_name = primary["team_name_identity"] or ""
+        record_label = f"{player_name} | {team_name} | {season}"
 
         row: dict[str, Any] = {
             # 1. Identity
             "record_id_identity": record_id,
+            "record_label_identity": record_label,
             "player_id_identity": primary["player_id_identity"],
             "player_name_identity": primary["player_name_identity"],
             "birth_date_identity": primary["birth_date_identity"],
@@ -721,7 +719,6 @@ def aggregate_by_season(
             "season_identity": season,
             "is_current_season_identity": season == active_season,
             "last_season_seen_identity": last_season_seen,
-            "activity_status_identity": activity_status,
             "team_id_identity": team_id,
             "team_name_identity": primary["team_name_identity"],
             "primary_league_identity": primary["league_name_identity"],
