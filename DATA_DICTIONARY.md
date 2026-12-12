@@ -23,6 +23,7 @@ Especificación del dataset final agregado a nivel **`jugador-club-temporada`** 
 
 | Columna | Origen | Qué significa |
 | --- | --- | --- |
+| `record_id_identity` | Calculado (`{player_id}_{team_id}_{season}`) | Clave primaria determinista única por registro `jugador-club-temporada` |
 | `player_id_identity` | API (`player.id`) | ID único del jugador en API-Football |
 | `player_name_identity` | API (`player.name`) | Nombre deportivo del jugador |
 | `birth_date_identity` | API (`player.birth.date`) | Fecha de nacimiento (`YYYY-MM-DD`) |
@@ -30,7 +31,9 @@ Especificación del dataset final agregado a nivel **`jugador-club-temporada`** 
 | `nationality_identity` | API (`player.nationality`) | Nacionalidad |
 | `position_identity` | API (`games.position`) | Posición declarada (`Attacker`, `Midfielder`, `Defender`, `Goalkeeper`) |
 | `season_identity` | API (`league.season`) | Año de inicio de temporada (ej. `2024` = 2024/25) |
-| `is_current_season_identity` | Calculado (`season == temporada_actual`) | Indica si la fila corresponde a la temporada en curso (`True`) o a una temporada cerrada (`False`) |
+| `is_current_season_identity` | Calculado (`season == active_season`) | Indica si la fila corresponde a la temporada activa (`True`) o a una temporada cerrada (`False`) |
+| `last_season_seen_identity` | Calculado (`max(season)` con participación > 0) | Última temporada con apariciones o minutos > 0 observada para ese `player_id` en el dataset |
+| `activity_status_identity` | Calculado (`active` si `last_season_seen >= active_season - 1`, si no `inactive_or_retired`) | Estado de actividad deportiva del jugador respecto a la temporada activa |
 | `team_id_identity` | API (`team.id`) | ID único del club |
 | `team_name_identity` | API (`team.name`) | Nombre del club |
 | `primary_league_identity` | Calculado (liga con más minutos) | Competición principal disputada en esa temporada |

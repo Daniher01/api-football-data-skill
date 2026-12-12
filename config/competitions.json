@@ -1,4 +1,6 @@
 {
+  "active_season": 2026,
+  "active_season_label": "2026-2027",
   "default_last_n_seasons": 6,
   "competitions": [
     { "id": 39, "name": "Premier League", "country": "England", "type": "League", "tier": "top_5_europe" },

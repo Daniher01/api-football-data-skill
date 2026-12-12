@@ -7,9 +7,10 @@ from datetime import date, datetime
 from typing import Any
 
 
-# Exact column schema matching DATA_DICTIONARY.md (93 columns)
+# Exact column schema matching DATA_DICTIONARY.md (96 columns)
 BY_SEASON_COLUMNS: list[str] = [
     # 1. Identity (_identity)
+    "record_id_identity",
     "player_id_identity",
     "player_name_identity",
     "birth_date_identity",
@@ -18,6 +19,8 @@ BY_SEASON_COLUMNS: list[str] = [
     "position_identity",
     "season_identity",
     "is_current_season_identity",
+    "last_season_seen_identity",
+    "activity_status_identity",
     "team_id_identity",
     "team_name_identity",
     "primary_league_identity",
@@ -590,17 +593,34 @@ def aggregate_by_season(
     team_stats_by_key: dict[tuple[int, int], dict[str, Any]] | None = None,
     elo_by_key: dict[tuple[int, int], dict[str, float | None]] | None = None,
     current_season: int | None = None,
+    last_season_by_player: dict[int, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Aggregate competition-level rows into the primary player-season-club dataset."""
     active_season = current_season if current_season is not None else infer_current_season()
-    grouped: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+
+    if last_season_by_player is None:
+        computed_last_season: dict[int, int] = {}
+        for row in comp_rows:
+            pid = row.get("player_id_identity")
+            if pid is None:
+                continue
+            if row["appearances_participation"] > 0 or row["minutes_participation"] > 0:
+                season_val = row["season_identity"]
+                prev = computed_last_season.get(pid)
+                if prev is None or season_val > prev:
+                    computed_last_season[pid] = season_val
+        last_season_map = computed_last_season
+    else:
+        last_season_map = last_season_by_player
+
+    grouped: dict[tuple[Any, int, int], list[dict[str, Any]]] = defaultdict(list)
     for row in comp_rows:
-        grouped[(row["season_identity"], row["team_id_identity"])].append(row)
+        grouped[(row.get("player_id_identity"), row["season_identity"], row["team_id_identity"])].append(row)
 
     season_rows: list[dict[str, Any]] = []
 
-    for (season, team_id) in sorted(grouped.keys()):
-        items = grouped[(season, team_id)]
+    for (player_id, season, team_id) in sorted(grouped.keys(), key=lambda k: (k[0] if k[0] is not None else -1, k[1], k[2])):
+        items = grouped[(player_id, season, team_id)]
         primary = max(
             items,
             key=lambda r: (r["minutes_participation"], r["appearances_participation"]),
@@ -681,8 +701,17 @@ def aggregate_by_season(
             for r in items
         }
 
+        last_season_seen = last_season_map.get(player_id) if player_id is not None else None
+        activity_status = (
+            "active"
+            if last_season_seen is not None and last_season_seen >= active_season - 1
+            else "inactive_or_retired"
+        )
+        record_id = f"{player_id}_{team_id}_{season}"
+
         row: dict[str, Any] = {
             # 1. Identity
+            "record_id_identity": record_id,
             "player_id_identity": primary["player_id_identity"],
             "player_name_identity": primary["player_name_identity"],
             "birth_date_identity": primary["birth_date_identity"],
@@ -691,6 +720,8 @@ def aggregate_by_season(
             "position_identity": primary["position_identity"],
             "season_identity": season,
             "is_current_season_identity": season == active_season,
+            "last_season_seen_identity": last_season_seen,
+            "activity_status_identity": activity_status,
             "team_id_identity": team_id,
             "team_name_identity": primary["team_name_identity"],
             "primary_league_identity": primary["league_name_identity"],

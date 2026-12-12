@@ -1,0 +1,486 @@
+#!/usr/bin/env python3
+"""Zero-dependency offline Bronze -> Gold consolidator for API-Football v3 data lake."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import sys
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.aggregator import (
+    BY_SEASON_COLUMNS,
+    aggregate_by_season,
+    extract_competition_rows,
+    get_primary_league_map,
+    infer_current_season,
+)
+from scripts.clubelo import ClubEloClient
+from scripts.raw_store import DEFAULT_RAW_DIR
+
+
+DEFAULT_OUT_FILE = Path("data_lake") / "gold" / "player_season_club.csv"
+DEFAULT_CONFIG_PATH = Path("config") / "competitions.json"
+
+
+@dataclass
+class BuildSummary:
+    """Quality report summary returned by build_gold_lake."""
+
+    total_rows: int
+    unique_players: int
+    active_players: int
+    inactive_or_retired_players: int
+    active_rows: int
+    inactive_or_retired_rows: int
+    seasons_covered: list[int]
+    elo_matched_rows: int
+    elo_match_rate_pct: float
+    out_file: Path
+    out_file_bytes: int
+
+
+def _read_json(path: Path) -> Any | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[warn] Skipping unreadable JSON {path}: {exc}", file=sys.stderr)
+        return None
+
+
+def _parse_int_prefix(name: str, prefix: str) -> int | None:
+    if not name.startswith(prefix):
+        return None
+    tail = name[len(prefix):]
+    head = tail.split("_", 1)[0]
+    return int(head) if head.isdigit() else None
+
+
+def _safe_int(value: Any) -> int | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def resolve_active_season(config_path: Path | None, override: int | None = None) -> int:
+    """Resolve active_season from CLI override, config/competitions.json, or system calendar."""
+    if override is not None:
+        return int(override)
+    if config_path is not None and config_path.is_file():
+        data = _read_json(config_path)
+        if isinstance(data, dict):
+            raw_active = _safe_int(data.get("active_season"))
+            if raw_active is not None:
+                return raw_active
+    return infer_current_season()
+
+
+def _iter_player_stat_files(raw_dir: Path) -> list[tuple[int, Path]]:
+    """Discover all bulk page_*.json and individual players/*/stats.json files under raw_dir."""
+    files: list[tuple[int, Path]] = []
+    if not raw_dir.is_dir():
+        return files
+
+    for season_dir in sorted(raw_dir.glob("season=*")):
+        if not season_dir.is_dir():
+            continue
+        season = _parse_int_prefix(season_dir.name, "season=")
+        if season is None:
+            continue
+
+        # Bulk league harvest pages
+        for page_path in sorted(season_dir.glob("league=*/players_pages/page_*.json")):
+            if page_path.is_file():
+                files.append((season, page_path))
+
+        # Single-player stats files (from fetch_player_history.py)
+        for stats_path in sorted(season_dir.glob("league=*/club=*/players/*/stats.json")):
+            if stats_path.is_file():
+                files.append((season, stats_path))
+
+    return files
+
+
+def load_deduplicated_competition_rows(
+    raw_dir: Path,
+) -> dict[int, list[dict[str, Any]]]:
+    """Stream all Bronze player JSONs and deduplicate by (player_id, season, team_id, league_id)."""
+    dedup: dict[tuple[int, int, int, int | str], dict[str, Any]] = {}
+
+    for dir_season, path in _iter_player_stat_files(raw_dir):
+        payload = _read_json(path)
+        if payload is None:
+            continue
+
+        if isinstance(payload, dict):
+            response = payload.get("response")
+        elif isinstance(payload, list):
+            response = payload
+        else:
+            continue
+
+        if not isinstance(response, list) or not response:
+            continue
+
+        rows = extract_competition_rows({dir_season: response}, include_international=False)
+        for row in rows:
+            pid = _safe_int(row.get("player_id_identity"))
+            tid = _safe_int(row.get("team_id_identity"))
+            season_val = _safe_int(row.get("season_identity"))
+            if pid is None or tid is None or season_val is None:
+                continue
+
+            lid = _safe_int(row.get("league_id_identity"))
+            league_key: int | str = lid if lid is not None else (row.get("league_name_identity") or "").lower()
+            key = (pid, season_val, tid, league_key)
+
+            existing = dedup.get(key)
+            if existing is None:
+                dedup[key] = row
+            else:
+                # Prefer the record with richer participation if a duplicate exists across sources
+                existing_rank = (existing["minutes_participation"], existing["appearances_participation"])
+                new_rank = (row["minutes_participation"], row["appearances_participation"])
+                if new_rank > existing_rank:
+                    dedup[key] = row
+
+    by_player: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for (pid, _season, _tid, _lkey), row in dedup.items():
+        by_player[pid].append(row)
+
+    return by_player
+
+
+def load_injuries_index(
+    raw_dir: Path,
+) -> tuple[dict[tuple[int, int], list[dict[str, Any]]], set[int]]:
+    """Index Bronze injury records by (player_id, season), deduplicated by (player_id, fixture_id)."""
+    injuries_by_player_season: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    seasons_with_injuries: set[int] = set()
+    seen_player_fixtures: set[tuple[int, Any]] = set()
+
+    if not raw_dir.is_dir():
+        return injuries_by_player_season, seasons_with_injuries
+
+    for season_dir in sorted(raw_dir.glob("season=*")):
+        if not season_dir.is_dir():
+            continue
+        dir_season = _parse_int_prefix(season_dir.name, "season=")
+        if dir_season is None:
+            continue
+
+        injury_files = sorted(season_dir.glob("league=*/injuries.json")) + sorted(
+            season_dir.glob("league=*/club=*/players/*/injuries.json")
+        )
+        for inj_path in injury_files:
+            if not inj_path.is_file():
+                continue
+            payload = _read_json(inj_path)
+            if payload is None:
+                continue
+
+            seasons_with_injuries.add(dir_season)
+            response = payload.get("response") if isinstance(payload, dict) else payload
+            if not isinstance(response, list):
+                continue
+
+            for rec in response:
+                if not isinstance(rec, dict):
+                    continue
+                player_obj = rec.get("player") or {}
+                pid = _safe_int(player_obj.get("id"))
+                if pid is None and isinstance(payload, dict):
+                    pid = _safe_int(payload.get("player_id"))
+                if pid is None:
+                    continue
+
+                league_obj = rec.get("league") or {}
+                rec_season = _safe_int(league_obj.get("season")) or dir_season
+
+                fixture_obj = rec.get("fixture") or {}
+                fixture_id = fixture_obj.get("id")
+                if fixture_id is not None:
+                    dedup_key: tuple[int, Any] = (pid, fixture_id)
+                else:
+                    team_id = _safe_int((rec.get("team") or {}).get("id"))
+                    dedup_key = (
+                        pid,
+                        (
+                            rec_season,
+                            team_id,
+                            str(fixture_obj.get("date") or ""),
+                            str(player_obj.get("reason") or ""),
+                        ),
+                    )
+
+                if dedup_key in seen_player_fixtures:
+                    continue
+                seen_player_fixtures.add(dedup_key)
+                injuries_by_player_season[(pid, rec_season)].append(rec)
+
+    return injuries_by_player_season, seasons_with_injuries
+
+
+def load_team_statistics_index(
+    raw_dir: Path,
+) -> dict[tuple[int, int, int], dict[str, Any]]:
+    """Index Bronze team_statistics.json payloads by (season, league_id, team_id)."""
+    index: dict[tuple[int, int, int], dict[str, Any]] = {}
+    if not raw_dir.is_dir():
+        return index
+
+    for stats_path in sorted(raw_dir.glob("season=*/league=*/club=*/team_statistics.json")):
+        if not stats_path.is_file():
+            continue
+        club_dir = stats_path.parent
+        league_dir = club_dir.parent
+        season_dir = league_dir.parent
+
+        season = _parse_int_prefix(season_dir.name, "season=")
+        league_id = _parse_int_prefix(league_dir.name, "league=")
+        team_id = _parse_int_prefix(club_dir.name, "club=")
+        if season is None or league_id is None or team_id is None:
+            continue
+
+        payload = _read_json(stats_path)
+        if not isinstance(payload, dict):
+            continue
+
+        resp = payload.get("response") if "response" in payload else payload
+        if isinstance(resp, dict) and resp:
+            index[(season, league_id, team_id)] = resp
+
+    return index
+
+
+def _format_bytes(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.2f} MB"
+
+
+def build_gold_lake(
+    raw_dir: Path = DEFAULT_RAW_DIR,
+    out_file: Path = DEFAULT_OUT_FILE,
+    config_path: Path | None = DEFAULT_CONFIG_PATH,
+    active_season: int | None = None,
+    skip_elo: bool = False,
+    elo_cache_dir: Path | None = None,
+) -> BuildSummary:
+    """Consolidate Bronze raw JSONs into the single master Gold CSV atomically."""
+    raw_dir = Path(raw_dir)
+    out_file = Path(out_file)
+    resolved_active_season = resolve_active_season(config_path=config_path, override=active_season)
+
+    comp_rows_by_player = load_deduplicated_competition_rows(raw_dir)
+    injuries_index, seasons_with_injuries = load_injuries_index(raw_dir)
+    team_stats_index = load_team_statistics_index(raw_dir)
+
+    # Compute global last_season_seen per player (where appearances > 0 or minutes > 0)
+    last_season_by_player: dict[int, int] = {}
+    for pid, rows in comp_rows_by_player.items():
+        active_seasons = [
+            r["season_identity"]
+            for r in rows
+            if r["appearances_participation"] > 0 or r["minutes_participation"] > 0
+        ]
+        if active_seasons:
+            last_season_by_player[pid] = max(active_seasons)
+
+    elo_client: ClubEloClient | None = None
+    if not skip_elo:
+        if elo_cache_dir is not None:
+            elo_client = ClubEloClient(cache_dir=elo_cache_dir, use_cache=True, offline=True)
+        else:
+            elo_client = ClubEloClient(use_cache=True, offline=True)
+    elo_lookup_cache: dict[tuple[int, int], dict[str, float | None]] = {}
+
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_file.with_name(f".{out_file.name}.{os.getpid()}.tmp")
+
+    total_rows = 0
+    active_rows = 0
+    inactive_or_retired_rows = 0
+    active_players_set: set[int] = set()
+    inactive_players_set: set[int] = set()
+    seasons_seen: set[int] = set()
+    elo_matched_rows = 0
+
+    try:
+        with tmp_path.open("w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=BY_SEASON_COLUMNS, extrasaction="ignore")
+            writer.writeheader()
+
+            for pid in sorted(comp_rows_by_player.keys()):
+                player_comp_rows = comp_rows_by_player[pid]
+                player_seasons = {r["season_identity"] for r in player_comp_rows}
+
+                # Build per-player injuries map
+                player_injuries: dict[int, list[dict[str, Any]]] | None = None
+                if seasons_with_injuries:
+                    player_injuries = {}
+                    for season_val in player_seasons:
+                        if (pid, season_val) in injuries_index:
+                            player_injuries[season_val] = injuries_index[(pid, season_val)]
+                        elif season_val in seasons_with_injuries:
+                            player_injuries[season_val] = []
+
+                # Build per-player team_statistics map scoped to each (season, team_id)'s primary league
+                primary_league_map = get_primary_league_map(player_comp_rows)
+                player_team_stats: dict[tuple[int, int], dict[str, Any]] = {}
+                for (season_val, team_id), (league_id, _league_name) in primary_league_map.items():
+                    if league_id is None:
+                        continue
+                    tstats = team_stats_index.get((season_val, league_id, team_id))
+                    if tstats is not None:
+                        player_team_stats[(season_val, team_id)] = tstats
+
+                # Build per-player ClubElo map using shared (season, team_id) cache
+                player_elo: dict[tuple[int, int], dict[str, float | None]] = {}
+                if elo_client is not None:
+                    for row in player_comp_rows:
+                        pair = (row["season_identity"], row["team_id_identity"])
+                        if pair not in elo_lookup_cache:
+                            elo_lookup_cache[pair] = elo_client.lookup_team_elo(
+                                team_name=row["team_name_identity"],
+                                season=row["season_identity"],
+                            )
+                        player_elo[pair] = elo_lookup_cache[pair]
+
+                season_rows = aggregate_by_season(
+                    comp_rows=player_comp_rows,
+                    injuries_by_season=player_injuries,
+                    team_stats_by_key=player_team_stats or None,
+                    elo_by_key=player_elo or None,
+                    current_season=resolved_active_season,
+                    last_season_by_player=last_season_by_player,
+                )
+
+                for out_row in season_rows:
+                    writer.writerow(
+                        {col: ("" if out_row.get(col) is None else out_row.get(col)) for col in BY_SEASON_COLUMNS}
+                    )
+                    total_rows += 1
+                    seasons_seen.add(out_row["season_identity"])
+                    if out_row.get("team_elo_elo") is not None:
+                        elo_matched_rows += 1
+                    if out_row.get("activity_status_identity") == "active":
+                        active_rows += 1
+                        active_players_set.add(pid)
+                    else:
+                        inactive_or_retired_rows += 1
+                        inactive_players_set.add(pid)
+
+        os.replace(tmp_path, out_file)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    out_bytes = out_file.stat().st_size if out_file.is_file() else 0
+    elo_rate = round((elo_matched_rows / total_rows) * 100.0, 2) if total_rows > 0 else 0.0
+
+    return BuildSummary(
+        total_rows=total_rows,
+        unique_players=len(active_players_set | inactive_players_set),
+        active_players=len(active_players_set),
+        inactive_or_retired_players=len(inactive_players_set),
+        active_rows=active_rows,
+        inactive_or_retired_rows=inactive_or_retired_rows,
+        seasons_covered=sorted(seasons_seen),
+        elo_matched_rows=elo_matched_rows,
+        elo_match_rate_pct=elo_rate,
+        out_file=out_file,
+        out_file_bytes=out_bytes,
+    )
+
+
+def print_quality_report(summary: BuildSummary, active_season: int) -> None:
+    """Print a concise Gold layer quality report to stdout."""
+    seasons_str = (
+        ", ".join(str(s) for s in summary.seasons_covered)
+        if summary.seasons_covered
+        else "none"
+    )
+    print(
+        f"Gold lake built: {summary.out_file} ({_format_bytes(summary.out_file_bytes)})\n"
+        f"  - Active season: {active_season} ({active_season}-{active_season + 1})\n"
+        f"  - Total rows: {summary.total_rows} | Unique players: {summary.unique_players}\n"
+        f"  - Player status: active={summary.active_players} ({summary.active_rows} rows) | "
+        f"inactive_or_retired={summary.inactive_or_retired_players} ({summary.inactive_or_retired_rows} rows)\n"
+        f"  - Seasons covered: {seasons_str}\n"
+        f"  - ClubElo match rate: {summary.elo_match_rate_pct:.2f}% "
+        f"({summary.elo_matched_rows}/{summary.total_rows} rows)",
+        flush=True,
+    )
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Offline Bronze -> Gold consolidator producing player_season_club.csv (96 columns).",
+    )
+    parser.add_argument(
+        "--raw-dir",
+        type=Path,
+        default=DEFAULT_RAW_DIR,
+        help="Bronze raw data lake root directory (default: data_lake/raw).",
+    )
+    parser.add_argument(
+        "--out-file",
+        type=Path,
+        default=DEFAULT_OUT_FILE,
+        help="Gold master CSV output path (default: data_lake/gold/player_season_club.csv).",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_PATH,
+        help="Path to competitions JSON config for active_season (default: config/competitions.json).",
+    )
+    parser.add_argument(
+        "--active-season",
+        type=int,
+        default=None,
+        help="Optional active season start year override (e.g. 2026).",
+    )
+    parser.add_argument(
+        "--skip-elo",
+        action="store_true",
+        help="Skip offline ClubElo enrichment.",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    resolved_active = resolve_active_season(config_path=args.config, override=args.active_season)
+    summary = build_gold_lake(
+        raw_dir=args.raw_dir,
+        out_file=args.out_file,
+        config_path=args.config,
+        active_season=resolved_active,
+        skip_elo=args.skip_elo,
+    )
+    print_quality_report(summary, active_season=resolved_active)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
