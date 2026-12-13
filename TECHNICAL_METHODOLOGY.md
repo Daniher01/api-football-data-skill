@@ -21,7 +21,8 @@ Sirven para comparar de forma justa a un jugador que disputó 3.000 minutos con 
 
 - **Cómo se calculan**: nunca se promedian los `p90` de cada torneo. Primero se suma el total de la estadística en toda la temporada y el total de minutos, y **al final** se divide entre los minutos jugados multiplicado por 90.
 - **Si un jugador tiene 0 minutos**: sus métricas `p90` quedan vacías para no generar errores ni falsos ceros.
-- **Métricas negativas invertidas (`_inv_`)**: para estadísticas donde **menos es mejor** (faltas cometidas, veces regateado, amarillas por 90, goles encajados por 90 y penales fallados), se mantiene la columna original intacta y se agrega una columna espejo con signo invertido (`_inv_`). Así, en cualquier modelo, ranking o Z-score posterior, **un número más alto siempre significa mejor rendimiento**.
+
+*(Nota: la Capa Silver conserva únicamente métricas factuales. Las transformaciones analíticas como las métricas negativas invertidas `_inv_` y la doble estandarización mediante Z-scores se especifican en la Capa Gold: véase [docs/GOLD.md](docs/GOLD.md)).*
 
 ---
 

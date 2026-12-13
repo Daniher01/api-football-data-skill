@@ -14,7 +14,7 @@ from scripts.build_gold_lake import build_gold_lake, main as build_gold_main
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DICTIONARY_PATH = PROJECT_ROOT / "DATA_DICTIONARY.md"
+SILVER_DICTIONARY_PATH = PROJECT_ROOT / "docs" / "SILVER.md"
 COMPETITIONS_CONFIG_PATH = PROJECT_ROOT / "config" / "competitions.json"
 
 
@@ -110,11 +110,11 @@ def _sample_team_stats(played: int, wins: int, gf: int, ga: int, formation: str 
 
 class TestGoldSchemaAndConfig(unittest.TestCase):
     def test_exact_96_column_schema_matches_data_dictionary(self) -> None:
-        text = DATA_DICTIONARY_PATH.read_text(encoding="utf-8")
+        text = SILVER_DICTIONARY_PATH.read_text(encoding="utf-8")
         dict_columns = re.findall(r"^\|\s*`([a-z0-9_]+)`\s*\|", text, flags=re.MULTILINE)
 
-        self.assertEqual(len(dict_columns), 101)
-        self.assertEqual(len(BY_SEASON_COLUMNS), 101)
+        self.assertEqual(len(dict_columns), 96)
+        self.assertEqual(len(BY_SEASON_COLUMNS), 96)
         self.assertEqual(BY_SEASON_COLUMNS, dict_columns)
 
         # Verify exact positions of identity columns and absence of activity_status_identity

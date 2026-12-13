@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any
 
 
-# Exact column schema matching DATA_DICTIONARY.md (96 columns)
+# Exact column schema matching docs/SILVER.md (96 columns)
 BY_SEASON_COLUMNS: list[str] = [
     # 1. Identity (_identity)
     "record_id_identity",
@@ -63,7 +63,6 @@ BY_SEASON_COLUMNS: list[str] = [
     "penalties_won_offensive",
     "penalties_scored_offensive",
     "penalties_missed_offensive",
-    "penalties_missed_inv_offensive",
     # 4. Defensive & Discipline (_defensive)
     "tackles_total_defensive",
     "tackles_total_p90_defensive",
@@ -80,19 +79,15 @@ BY_SEASON_COLUMNS: list[str] = [
     "duels_won_pct_defensive",
     "dribbled_past_defensive",
     "dribbled_past_p90_defensive",
-    "dribbled_past_p90_inv_defensive",
     "fouls_committed_defensive",
     "fouls_committed_p90_defensive",
-    "fouls_committed_p90_inv_defensive",
     "penalties_committed_defensive",
     "yellow_cards_defensive",
     "yellow_cards_p90_defensive",
-    "yellow_cards_p90_inv_defensive",
     "yellowred_cards_defensive",
     "red_cards_defensive",
     "goals_conceded_defensive",
     "goals_conceded_p90_defensive",
-    "goals_conceded_p90_inv_defensive",
     "saves_defensive",
     "saves_p90_defensive",
     "penalties_saved_defensive",
@@ -766,7 +761,6 @@ def aggregate_by_season(
             "penalties_won_offensive": penalties_won,
             "penalties_scored_offensive": penalties_scored,
             "penalties_missed_offensive": penalties_missed,
-            "penalties_missed_inv_offensive": -penalties_missed if penalties_missed else 0,
             # 4. Defensive & Discipline
             "tackles_total_defensive": tackles_total,
             "tackles_total_p90_defensive": _p90(tackles_total, minutes),
@@ -782,20 +776,16 @@ def aggregate_by_season(
             "duels_won_p90_defensive": _p90(duels_won, minutes),
             "duels_won_pct_defensive": _pct(duels_won, duels_total),
             "dribbled_past_defensive": dribbled_past,
-            "dribbled_past_p90_defensive": (dp90 := _p90(dribbled_past, minutes)),
-            "dribbled_past_p90_inv_defensive": (-dp90 if dp90 else (0.0 if dp90 == 0 else None)),
+            "dribbled_past_p90_defensive": _p90(dribbled_past, minutes),
             "fouls_committed_defensive": fouls_committed,
-            "fouls_committed_p90_defensive": (fc90 := _p90(fouls_committed, minutes)),
-            "fouls_committed_p90_inv_defensive": (-fc90 if fc90 else (0.0 if fc90 == 0 else None)),
+            "fouls_committed_p90_defensive": _p90(fouls_committed, minutes),
             "penalties_committed_defensive": penalties_committed,
             "yellow_cards_defensive": yellow_cards,
-            "yellow_cards_p90_defensive": (yc90 := _p90(yellow_cards, minutes)),
-            "yellow_cards_p90_inv_defensive": (-yc90 if yc90 else (0.0 if yc90 == 0 else None)),
+            "yellow_cards_p90_defensive": _p90(yellow_cards, minutes),
             "yellowred_cards_defensive": yellowred_cards,
             "red_cards_defensive": red_cards,
             "goals_conceded_defensive": goals_conceded,
-            "goals_conceded_p90_defensive": (gc90 := _p90(goals_conceded, minutes)),
-            "goals_conceded_p90_inv_defensive": (-gc90 if gc90 else (0.0 if gc90 == 0 else None)),
+            "goals_conceded_p90_defensive": _p90(goals_conceded, minutes),
             "saves_defensive": saves,
             "saves_p90_defensive": _p90(saves, minutes),
             "penalties_saved_defensive": penalties_saved,

@@ -29,7 +29,7 @@ from scripts import fetch_player_history
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DICTIONARY_PATH = PROJECT_ROOT / "DATA_DICTIONARY.md"
+SILVER_DICTIONARY_PATH = PROJECT_ROOT / "docs" / "SILVER.md"
 
 VALID_SUFFIXES = (
     "_identity",
@@ -167,13 +167,13 @@ def _sample_team_stats() -> dict:
 
 class TestSchemaMatchesDataDictionary(unittest.TestCase):
     def test_exact_columns_and_order_match_data_dictionary(self) -> None:
-        text = DATA_DICTIONARY_PATH.read_text(encoding="utf-8")
+        text = SILVER_DICTIONARY_PATH.read_text(encoding="utf-8")
         # Extract first-column backtick-wrapped identifiers from markdown tables
         dict_columns = re.findall(r"^\|\s*`([a-z0-9_]+)`\s*\|", text, flags=re.MULTILINE)
         self.assertEqual(
             BY_SEASON_COLUMNS,
             dict_columns,
-            "BY_SEASON_COLUMNS must match DATA_DICTIONARY.md column names and order 100%.",
+            "BY_SEASON_COLUMNS must match docs/SILVER.md column names and order 100%.",
         )
         for col in BY_SEASON_COLUMNS:
             self.assertTrue(
