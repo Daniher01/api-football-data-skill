@@ -146,6 +146,66 @@ python3 scripts/build_gold_layer.py \
 
 ---
 
-## 6. Similitud de arquetipos estática *(pendiente)*
+## 6. Similitud de jugadores Top-10 (`gold/player_similarity_top10.csv.gz`)
 
-Sección reservada para el módulo de perfiles y similitud entre jugadores (distancias y similitud coseno / euclidiana por rol táctico sobre los vectores de Z-score de la Capa Gold).
+Tabla analítica normalizada de **13 columnas** generada offline mediante `scripts/build_similarity_top10.py` a partir de `gold/player_season_club_gold.csv` (o `.csv.gz`). Calcula los **Top-K** (por defecto `10`) jugadores más similares a cada registro calificado usando similitud coseno sobre vectores estandarizados por pool.
+
+- **Cero dependencias obligatorias**: ejecuta en Python 3.10+ puro (stdlib) y detecta automáticamente `numpy` cuando está disponible para acelerar el cálculo por lotes en `float32` (`uv run --with numpy python3 ...`).
+
+### 6.1 Elegibilidad y pools aislados
+
+Solo participan filas calificadas (`is_qualified_sample_gold == True`) que cumplan con la cobertura mínima de variables del pool (`--min-feature-coverage`, por defecto `0.5`, descartando filas con más de 50 % de valores nulos en las métricas del pool).
+
+1. **Pool `outfield`** (`position_identity != "Goalkeeper"`):
+   Agrupa conjuntamente a defensores, mediocampistas y delanteros (`Defender`, `Midfielder`, `Attacker`, `Forward`) para habilitar emparejamientos interposicionales de jugadores híbridos o reconvertibles. Utiliza **18 variables conductuales no redundantes**:
+   - Ofensivas (10): `goals_p90_offensive`, `assists_p90_offensive`, `shots_total_p90_offensive`, `shots_on_p90_offensive`, `shot_accuracy_pct_offensive`, `passes_total_p90_offensive`, `passes_key_p90_offensive`, `dribbles_success_p90_offensive`, `dribble_success_pct_offensive`, `fouls_drawn_p90_offensive`.
+   - Defensivas y disciplina invertida (8): `tackles_total_p90_defensive`, `blocks_p90_defensive`, `interceptions_p90_defensive`, `duels_won_p90_defensive`, `duels_won_pct_defensive`, `dribbled_past_p90_inv_defensive`, `fouls_committed_p90_inv_defensive`, `yellow_cards_p90_inv_defensive`.
+
+2. **Pool `goalkeeper`** (`position_identity == "Goalkeeper"`):
+   Aislado estrictamente del pool de campo. Utiliza **6 variables específicas de portero**:
+   - `saves_p90_defensive`, `goals_conceded_p90_inv_defensive`, `passes_total_p90_offensive`, `rating_weighted_participation`, `clean_sheet_pct_club_context`, `availability_rate_pct_availability`.
+
+### 6.2 Transformación vectorial y similitud coseno
+
+Dentro de cada pool:
+
+1. **Estandarización por variable**: para cada métrica $j$ sobre todos los valores no nulos del pool, $z_{i,j} = (x_{i,j} - \mu_j) / \sigma_{\text{pop},j}$ (si $\sigma_{\text{pop},j} = 0$, $z_{i,j} = 0$).
+2. **Recorte (*clipping*) e imputación**: cada $z_{i,j}$ se recorta al rango $[-4.0, 4.0]$ para contener valores atípicos extremos y cualquier valor nulo restante se imputa a `0.0` (media del pool).
+3. **Normalización L2**: $\mathbf{u}_i = \mathbf{z}_i / \|\mathbf{z}_i\|_2$.
+4. **Similitud coseno**: $\cos(\mathbf{u}_t, \mathbf{u}_c) = \mathbf{u}_t \cdot \mathbf{u}_c$, proyectada a porcentaje `similarity_pct = round(min(1.0, max(0.0, cos)) * 100.0, 1)`.
+
+### 6.3 Alcances (`scope`) y deduplicación estricta
+
+Para cada fila objetivo (`target_record_id`) se generan dos listas Top-K independientes, excluyendo siempre cualquier coincidencia del propio jugador (`similar_player_id != target.player_id`):
+
+- **`historical`**: compara contra todas las filas calificadas del pool (`2021`–`2026`). Aplica **deduplicación estricta por `similar_player_id`**, conservando como máximo **1 temporada por jugador candidato** (gana la temporada con mayor similitud coseno) hasta completar los `K` jugadores únicos.
+- **`current`**: compara contra exactamente **1 fila calificada más reciente por jugador activo** (`last_season_seen_identity == active_season`, seleccionando mayor `season_identity` y mayor `minutes_participation` como desempate). Por defecto `active_season` toma el máximo `season_identity` con `is_current_season_identity == True`.
+
+### 6.4 Esquema normalizado (13 columnas)
+
+| Columna | Tipo | Descripción |
+| --- | --- | --- |
+| `target_record_id` | `str` | `record_id_identity` de la temporada-club objetivo |
+| `target_label` | `str` | Etiqueta legible del objetivo (`Jugador \| Club \| Temporada`) |
+| `pool` | `str` | Pool de comparación (`outfield` o `goalkeeper`) |
+| `scope` | `str` | Alcance de búsqueda (`historical` o `current`) |
+| `rank` | `int` | Posición de similitud (`1` a `K`) |
+| `similar_record_id` | `str` | `record_id_identity` de la temporada-club más similar |
+| `similar_player_id` | `str` | `player_id_identity` único del jugador similar (deduplicado por alcance) |
+| `similar_label` | `str` | Etiqueta legible del jugador similar (`Jugador \| Club \| Temporada`) |
+| `similar_position` | `str` | `position_identity` del jugador similar |
+| `similarity_pct` | `float` | Similitud coseno en escala `0.0`–`100.0` (1 decimal) |
+| `league_elo_gap` | `float \| null` | `round(similar_league_avg_elo - target_league_avg_elo, 1)` si ambos existen; vacío si falta alguno |
+| `top_3_closest_metrics` | `str` | Hasta 3 nombres cortos de métricas (sin sufijo de dominio, separados por `;`) con mayor contribución positiva $u_{t,j} \cdot u_{c,j}$ |
+| `top_2_diff_metrics` | `str` | 2 nombres cortos de métricas (separados por `;`) con mayor diferencia absoluta $\|z_{t,j} - z_{c,j}\|$ |
+
+### 6.5 Ejecución del pipeline de similitud
+
+```bash
+uv run --with numpy python3 scripts/build_similarity_top10.py \
+  --gold-file data_lake/gold/player_season_club_gold.csv \
+  --out-file data_lake/gold/player_similarity_top10.csv \
+  --top-k 10 \
+  --min-feature-coverage 0.5 \
+  --gzip
+```
