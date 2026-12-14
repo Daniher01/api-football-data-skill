@@ -346,37 +346,52 @@ class TestSimilarityTop10(unittest.TestCase):
                 last_season_seen=2024,
                 features=_outfield_profile(playmaking=0.8, defending=0.8, attacking=-0.3, discipline=0.2),
             ),
-            # Candidate B (active in 2026): qualified in 2024 and 2025 (two clubs in 2025; tie-break by minutes)
+            # Candidate B (last_season_seen=2026, but only qualified in prior seasons 2022 & 2025):
+            # MUST be excluded from current scope (strict season_identity == active_season rule)
             _make_row(
-                record_id="candB_2024",
+                record_id="candB_2022",
                 player_id="9002",
-                player_name="Active Mid",
+                player_name="Prior Season Active Mid",
                 team_name="Club Y",
                 position="Midfielder",
-                season=2024,
+                season=2022,
                 last_season_seen=2026,
                 minutes=2500,
                 features=_outfield_profile(playmaking=1.9, defending=0.3, attacking=0.1, discipline=0.8),
             ),
             _make_row(
-                record_id="candB_2025_lowmin",
+                record_id="candB_2025",
                 player_id="9002",
-                player_name="Active Mid",
-                team_name="Club Y1",
+                player_name="Prior Season Active Mid",
+                team_name="Club Y",
                 position="Midfielder",
                 season=2025,
                 last_season_seen=2026,
+                minutes=2600,
+                features=_outfield_profile(playmaking=2.0, defending=0.25, attacking=0.05, discipline=0.9),
+            ),
+            # Candidate D (mid-season transfer in 2026 with 2 qualified stints; highest minutes wins)
+            _make_row(
+                record_id="candD_2026_lowmin",
+                player_id="9006",
+                player_name="Transfer Mid",
+                team_name="Club Y1",
+                position="Midfielder",
+                season=2026,
+                last_season_seen=2026,
+                is_current_season=True,
                 minutes=900,
                 features=_outfield_profile(playmaking=0.5, defending=0.5, attacking=0.5, discipline=0.5),
             ),
             _make_row(
-                record_id="candB_2025_highmin",
-                player_id="9002",
-                player_name="Active Mid",
+                record_id="candD_2026_highmin",
+                player_id="9006",
+                player_name="Transfer Mid",
                 team_name="Club Y2",
                 position="Midfielder",
-                season=2025,
+                season=2026,
                 last_season_seen=2026,
+                is_current_season=True,
                 minutes=2800,
                 features=_outfield_profile(playmaking=1.7, defending=0.3, attacking=0.1, discipline=0.7),
             ),
@@ -437,7 +452,7 @@ class TestSimilarityTop10(unittest.TestCase):
 
             self.assertEqual(summary.active_season, 2026)
             self.assertEqual(summary.skipped_low_coverage, 1)
-            self.assertEqual(summary.outfield_current_candidates, 2)  # candB (2025_highmin) + candC (2026)
+            self.assertEqual(summary.outfield_current_candidates, 2)  # candD (2026_highmin) + candC (2026)
 
             out_rows = _read_similarity_rows(out_path)
 
@@ -457,6 +472,8 @@ class TestSimilarityTop10(unittest.TestCase):
             # Candidate A appears once at its closest season (2022), at rank 1
             self.assertEqual(kroos_hist[0]["similar_player_id"], "9001")
             self.assertEqual(kroos_hist[0]["similar_record_id"], "candA_2022")
+            # Candidate B (prior seasons only) is still eligible in historical scope
+            self.assertIn("9002", hist_player_ids)
 
             # Check Kroos 2023 current scope
             kroos_curr = [
@@ -467,9 +484,11 @@ class TestSimilarityTop10(unittest.TestCase):
             # Retired candidate A (last_season_seen=2024) must NOT appear in current scope
             self.assertNotIn("9001", curr_player_ids)
             self.assertNotIn("752", curr_player_ids)
-            # Only active players (9002 and 9003) appear; 9002 uses latest qualified + highest minutes
-            self.assertEqual(curr_player_ids, ["9002", "9003"])
-            self.assertEqual(kroos_curr[0]["similar_record_id"], "candB_2025_highmin")
+            # Prior-season-only candidate B (last_season_seen=2026, no qualified 2026 row) must NOT appear
+            self.assertNotIn("9002", curr_player_ids)
+            # Only strictly qualified 2026 players (9006 and 9003) appear; 9006 uses highest-minutes stint
+            self.assertEqual(curr_player_ids, ["9006", "9003"])
+            self.assertEqual(kroos_curr[0]["similar_record_id"], "candD_2026_highmin")
 
     def test_numpy_and_stdlib_backends_match_when_numpy_available(self) -> None:
         from scripts import build_similarity_top10 as mod

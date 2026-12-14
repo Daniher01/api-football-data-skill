@@ -10,7 +10,8 @@ Reads a Gold player-season-club CSV (plain .csv or .csv.gz) and produces a norma
     and L2 row normalization for cosine similarity.
   - Two scopes per target row with strict deduplication by similar_player_id:
       * historical: all qualified rows in the pool (at most 1 season per similar_player_id)
-      * current: 1 latest qualified row per active player (last_season_seen == active_season)
+      * current: strictly 1 qualified row per player in season_identity == active_season
+        (highest minutes_participation tie-breaker for mid-season transfers)
   - Explainability columns: top_3_closest_metrics, top_2_diff_metrics, league_elo_gap.
 
 Works with zero required third-party dependencies (pure Python stdlib fallback) and
@@ -336,19 +337,21 @@ def select_current_candidate_indices(
     records: list[PoolRecord],
     active_season: int | None,
 ) -> list[int]:
-    """Pick at most 1 latest qualified row index per active player.
+    """Pick at most 1 qualified row index per player strictly in active_season.
 
-    Active player rule: last_season_seen == active_season.
-    Tie-breaker: highest season, then highest minutes, then lexicographically highest record_id.
+    Strict active rule: season == active_season (no fallback to prior seasons even if
+    last_season_seen == active_season).
+    Tie-breaker (e.g. mid-season transfer): highest minutes, then lexicographically
+    highest record_id.
     """
     if active_season is None:
         return []
 
-    best_by_player: dict[str, tuple[tuple[int, float, str], int]] = {}
+    best_by_player: dict[str, tuple[tuple[float, str], int]] = {}
     for idx, rec in enumerate(records):
-        if rec.last_season_seen != active_season:
+        if rec.season != active_season:
             continue
-        key = (rec.season, rec.minutes, rec.record_id)
+        key = (rec.minutes, rec.record_id)
         prev = best_by_player.get(rec.player_id)
         if prev is None or key > prev[0]:
             best_by_player[rec.player_id] = (key, idx)
@@ -621,7 +624,7 @@ def _write_pool_similarities_numpy(
                     ]
                 )
 
-            # 2. Current scope (1 latest qualified row per active player)
+            # 2. Current scope (strictly 1 qualified row per player in active_season)
             if curr_scores_batch is not None:
                 curr_matches = _select_top_k_unique_from_scores_numpy(
                     curr_scores_batch[local_i],
@@ -725,7 +728,7 @@ def _write_pool_similarities_stdlib(
             )
             written_rows += 1
 
-        # 2. Current scope: 1 latest qualified row per active player
+        # 2. Current scope: strictly 1 qualified row per player in active_season
         curr_scored: list[tuple[float, int]] = []
         for cand_idx in current_indices:
             cand = records[cand_idx]
