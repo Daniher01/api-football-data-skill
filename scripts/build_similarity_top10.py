@@ -9,9 +9,12 @@ Reads a Gold player-season-club CSV (plain .csv or .csv.gz) and produces a norma
   - Pool-level Z-score standardization clipped to [-4.0, 4.0], null imputation to 0.0,
     and L2 row normalization for cosine similarity.
   - Two scopes per target row with strict deduplication by similar_player_id:
-      * historical: all qualified rows in the pool (at most 1 season per similar_player_id)
       * current: strictly 1 qualified row per player in season_identity == active_season
         (highest minutes_participation tie-breaker for mid-season transfers)
+      * historical: strictly closed past seasons (season_identity < active_season),
+        excluding target.player_id AND excluding similar_player_ids present in the
+        target's top --exclude-current-top-n (default 5) current matches, keeping at
+        most 1 season per similar_player_id
   - Explainability columns: top_3_closest_metrics, top_2_diff_metrics, league_elo_gap.
 
 Works with zero required third-party dependencies (pure Python stdlib fallback) and
@@ -40,6 +43,7 @@ except ImportError:  # pragma: no cover
 DEFAULT_GOLD_FILE = Path("data_lake") / "gold" / "player_season_club_gold.csv"
 DEFAULT_OUT_FILE = Path("data_lake") / "gold" / "player_similarity_top10.csv"
 DEFAULT_TOP_K = 10
+DEFAULT_EXCLUDE_CURRENT_TOP_N = 5
 DEFAULT_MIN_FEATURE_COVERAGE = 0.5
 Z_CLIP_LIMIT = 4.0
 DEFAULT_BATCH_SIZE = 512
@@ -123,10 +127,13 @@ class SimilarityBuildSummary:
     backend: str
     active_season: int | None
     top_k: int
+    exclude_current_top_n: int
     min_feature_coverage: float
     outfield_targets: int
+    outfield_historical_candidates: int
     outfield_current_candidates: int
     goalkeeper_targets: int
+    goalkeeper_historical_candidates: int
     goalkeeper_current_candidates: int
     skipped_low_coverage: int
     total_output_rows: int
@@ -333,6 +340,16 @@ def load_gold_pools(
     return outfield_records, goalkeeper_records, resolved_active_season, skipped_low_coverage
 
 
+def select_historical_candidate_indices(
+    records: list[PoolRecord],
+    active_season: int | None,
+) -> list[int]:
+    """Return all qualified row indices strictly from closed past seasons (< active_season)."""
+    if active_season is None:
+        return []
+    return [idx for idx, rec in enumerate(records) if rec.season < active_season]
+
+
 def select_current_candidate_indices(
     records: list[PoolRecord],
     active_season: int | None,
@@ -497,26 +514,27 @@ def _format_similarity_pct(cos_sim: float) -> float:
 
 def _select_top_k_unique_from_scores_numpy(
     scores: Any,
-    target_player_id: str,
+    excluded_player_ids: set[str] | frozenset[str],
     candidate_player_ids: list[str],
     top_k: int,
     *,
     deduplicate_players: bool,
 ) -> list[tuple[int, float]]:
-    """Select top-K candidate indices with highest score, excluding target_player_id.
+    """Select top-K candidate indices with highest score, excluding excluded_player_ids.
 
     Uses fast O(N) argpartition on a shortlist and falls back to full argsort if
-    deduplication does not fill top_k from the shortlist.
+    deduplication or exclusions do not fill top_k from the shortlist.
     """
     assert np is not None
     n_cand = len(candidate_player_ids)
     if n_cand == 0 or top_k <= 0:
         return []
 
+    n_excluded = len(excluded_player_ids)
     shortlist_size = (
-        min(n_cand, max(top_k * 12, 128))
+        min(n_cand, max((top_k + n_excluded) * 12, 128))
         if deduplicate_players
-        else min(n_cand, top_k + 2)
+        else min(n_cand, top_k + n_excluded + 1)
     )
 
     if shortlist_size < n_cand:
@@ -528,7 +546,7 @@ def _select_top_k_unique_from_scores_numpy(
         ordered_indices = np.argsort(-scores, kind="mergesort")
 
     results: list[tuple[int, float]] = []
-    seen_players: set[str] = {target_player_id}
+    seen_players: set[str] = set(excluded_player_ids)
     for cand_idx_np in ordered_indices:
         cand_idx = int(cand_idx_np)
         pid = candidate_player_ids[cand_idx]
@@ -539,11 +557,11 @@ def _select_top_k_unique_from_scores_numpy(
         if len(results) == top_k:
             return results
 
-    # Rare fallback if shortlist had many duplicate seasons and didn't fill top_k
-    if deduplicate_players and shortlist_size < n_cand:
+    # Rare fallback if shortlist had many duplicate seasons/exclusions and didn't fill top_k
+    if shortlist_size < n_cand:
         full_order = np.argsort(-scores, kind="mergesort")
         results = []
-        seen_players = {target_player_id}
+        seen_players = set(excluded_player_ids)
         for cand_idx_np in full_order:
             cand_idx = int(cand_idx_np)
             pid = candidate_player_ids[cand_idx]
@@ -560,9 +578,11 @@ def _select_top_k_unique_from_scores_numpy(
 def _write_pool_similarities_numpy(
     pool_name: str,
     records: list[PoolRecord],
+    historical_indices: list[int],
     current_indices: list[int],
     features: tuple[str, ...],
     top_k: int,
+    exclude_current_top_n: int,
     writer: Any,
     batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> int:
@@ -574,17 +594,20 @@ def _write_pool_similarities_numpy(
 
     short_names = tuple(strip_domain_suffix(f) for f in features)
     z_mat, u_mat = standardize_and_normalize_numpy(records, len(features))
-    hist_player_ids = [rec.player_id for rec in records]
+
+    u_hist = u_mat[historical_indices] if historical_indices else None
+    hist_player_ids = [records[i].player_id for i in historical_indices]
 
     u_curr = u_mat[current_indices] if current_indices else None
     curr_player_ids = [records[i].player_id for i in current_indices]
+    curr_select_k = max(top_k, exclude_current_top_n)
 
     written_rows = 0
     for start in range(0, n_rows, batch_size):
         end = min(start + batch_size, n_rows)
         u_batch = u_mat[start:end]
 
-        hist_scores_batch = u_batch @ u_mat.T
+        hist_scores_batch = (u_batch @ u_hist.T) if u_hist is not None else None
         curr_scores_batch = (u_batch @ u_curr.T) if u_curr is not None else None
 
         batch_out_rows: list[list[Any]] = []
@@ -593,48 +616,34 @@ def _write_pool_similarities_numpy(
             z_t = z_mat[target_idx]
             u_t = u_mat[target_idx]
 
-            # 1. Historical scope (deduplicated by similar_player_id)
-            hist_matches = _select_top_k_unique_from_scores_numpy(
-                hist_scores_batch[local_i],
-                target.player_id,
-                hist_player_ids,
-                top_k,
-                deduplicate_players=True,
-            )
-            for rank, (cand_idx, cos_sim) in enumerate(hist_matches, start=1):
-                cand = records[cand_idx]
-                closest, diff_str = _explain_pair(
-                    z_t, u_t, z_mat[cand_idx], u_mat[cand_idx], short_names
-                )
-                batch_out_rows.append(
-                    [
-                        target.record_id,
-                        target.label,
-                        pool_name,
-                        "historical",
-                        rank,
-                        cand.record_id,
-                        cand.player_id,
-                        cand.label,
-                        cand.position,
-                        _format_similarity_pct(cos_sim),
-                        _format_elo_gap(target.league_avg_elo, cand.league_avg_elo),
-                        closest,
-                        diff_str,
-                    ]
-                )
-
-            # 2. Current scope (strictly 1 qualified row per player in active_season)
+            # Compute current scope first so its top-N player_ids can be excluded from historical
+            curr_matches_full: list[tuple[int, float]] = []
             if curr_scores_batch is not None:
-                curr_matches = _select_top_k_unique_from_scores_numpy(
+                curr_matches_full = _select_top_k_unique_from_scores_numpy(
                     curr_scores_batch[local_i],
-                    target.player_id,
+                    {target.player_id},
                     curr_player_ids,
-                    top_k,
+                    curr_select_k,
                     deduplicate_players=False,
                 )
-                for rank, (curr_pos, cos_sim) in enumerate(curr_matches, start=1):
-                    cand_idx = current_indices[curr_pos]
+            curr_matches = curr_matches_full[:top_k]
+
+            excluded_from_hist: set[str] = {target.player_id}
+            if exclude_current_top_n > 0:
+                for curr_pos, _ in curr_matches_full[:exclude_current_top_n]:
+                    excluded_from_hist.add(curr_player_ids[curr_pos])
+
+            # 1. Historical scope (season < active_season, excluding target + top-N current players)
+            if hist_scores_batch is not None:
+                hist_matches = _select_top_k_unique_from_scores_numpy(
+                    hist_scores_batch[local_i],
+                    excluded_from_hist,
+                    hist_player_ids,
+                    top_k,
+                    deduplicate_players=True,
+                )
+                for rank, (hist_pos, cos_sim) in enumerate(hist_matches, start=1):
+                    cand_idx = historical_indices[hist_pos]
                     cand = records[cand_idx]
                     closest, diff_str = _explain_pair(
                         z_t, u_t, z_mat[cand_idx], u_mat[cand_idx], short_names
@@ -644,7 +653,7 @@ def _write_pool_similarities_numpy(
                             target.record_id,
                             target.label,
                             pool_name,
-                            "current",
+                            "historical",
                             rank,
                             cand.record_id,
                             cand.player_id,
@@ -656,6 +665,31 @@ def _write_pool_similarities_numpy(
                             diff_str,
                         ]
                     )
+
+            # 2. Current scope (strictly 1 qualified row per player in active_season)
+            for rank, (curr_pos, cos_sim) in enumerate(curr_matches, start=1):
+                cand_idx = current_indices[curr_pos]
+                cand = records[cand_idx]
+                closest, diff_str = _explain_pair(
+                    z_t, u_t, z_mat[cand_idx], u_mat[cand_idx], short_names
+                )
+                batch_out_rows.append(
+                    [
+                        target.record_id,
+                        target.label,
+                        pool_name,
+                        "current",
+                        rank,
+                        cand.record_id,
+                        cand.player_id,
+                        cand.label,
+                        cand.position,
+                        _format_similarity_pct(cos_sim),
+                        _format_elo_gap(target.league_avg_elo, cand.league_avg_elo),
+                        closest,
+                        diff_str,
+                    ]
+                )
 
         writer.writerows(batch_out_rows)
         written_rows += len(batch_out_rows)
@@ -671,9 +705,11 @@ def _dot_stdlib(a: list[float], b: list[float]) -> float:
 def _write_pool_similarities_stdlib(
     pool_name: str,
     records: list[PoolRecord],
+    historical_indices: list[int],
     current_indices: list[int],
     features: tuple[str, ...],
     top_k: int,
+    exclude_current_top_n: int,
     writer: Any,
 ) -> int:
     """Compute and stream Top-K historical + current similarities using pure Python stdlib."""
@@ -683,16 +719,39 @@ def _write_pool_similarities_stdlib(
 
     short_names = tuple(strip_domain_suffix(f) for f in features)
     z_mat, u_mat = standardize_and_normalize_stdlib(records, len(features))
+    curr_select_k = max(top_k, exclude_current_top_n)
     written_rows = 0
 
     for target_idx, target in enumerate(records):
         z_t = z_mat[target_idx]
         u_t = u_mat[target_idx]
 
-        # 1. Historical scope: keep best season per similar_player_id
-        best_by_player: dict[str, tuple[float, int]] = {}
-        for cand_idx, cand in enumerate(records):
+        # Compute current scope first so its top-N player_ids can be excluded from historical
+        curr_scored: list[tuple[float, int]] = []
+        for cand_idx in current_indices:
+            cand = records[cand_idx]
             if cand.player_id == target.player_id:
+                continue
+            cos_sim = _dot_stdlib(u_t, u_mat[cand_idx])
+            curr_scored.append((cos_sim, cand_idx))
+
+        curr_ranked_full = sorted(
+            curr_scored,
+            key=lambda item: (-item[0], item[1]),
+        )[:curr_select_k]
+        curr_ranked = curr_ranked_full[:top_k]
+
+        excluded_from_hist: set[str] = {target.player_id}
+        if exclude_current_top_n > 0:
+            for _, cand_idx in curr_ranked_full[:exclude_current_top_n]:
+                excluded_from_hist.add(records[cand_idx].player_id)
+
+        # 1. Historical scope: season < active_season, excluding target + top-N current players,
+        #    keeping best season per similar_player_id
+        best_by_player: dict[str, tuple[float, int]] = {}
+        for cand_idx in historical_indices:
+            cand = records[cand_idx]
+            if cand.player_id in excluded_from_hist:
                 continue
             cos_sim = _dot_stdlib(u_t, u_mat[cand_idx])
             prev = best_by_player.get(cand.player_id)
@@ -729,19 +788,6 @@ def _write_pool_similarities_stdlib(
             written_rows += 1
 
         # 2. Current scope: strictly 1 qualified row per player in active_season
-        curr_scored: list[tuple[float, int]] = []
-        for cand_idx in current_indices:
-            cand = records[cand_idx]
-            if cand.player_id == target.player_id:
-                continue
-            cos_sim = _dot_stdlib(u_t, u_mat[cand_idx])
-            curr_scored.append((cos_sim, cand_idx))
-
-        curr_ranked = sorted(
-            curr_scored,
-            key=lambda item: (-item[0], item[1]),
-        )[:top_k]
-
         for rank, (cos_sim, cand_idx) in enumerate(curr_ranked, start=1):
             cand = records[cand_idx]
             closest, diff_str = _explain_pair(
@@ -774,6 +820,7 @@ def build_similarity_top10(
     out_file: Path,
     *,
     top_k: int = DEFAULT_TOP_K,
+    exclude_current_top_n: int = DEFAULT_EXCLUDE_CURRENT_TOP_N,
     active_season: int | None = None,
     min_feature_coverage: float = DEFAULT_MIN_FEATURE_COVERAGE,
     write_gzip: bool = False,
@@ -784,6 +831,8 @@ def build_similarity_top10(
         raise FileNotFoundError(f"Gold CSV not found: {gold_file}")
     if top_k < 1:
         raise ValueError(f"top_k must be >= 1, got {top_k}")
+    if exclude_current_top_n < 0:
+        raise ValueError(f"exclude_current_top_n must be >= 0, got {exclude_current_top_n}")
     if not (0.0 < min_feature_coverage <= 1.0):
         raise ValueError(
             f"min_feature_coverage must be in (0.0, 1.0], got {min_feature_coverage}"
@@ -801,6 +850,12 @@ def build_similarity_top10(
         )
     )
 
+    outfield_historical = select_historical_candidate_indices(
+        outfield_records, resolved_active_season
+    )
+    gk_historical = select_historical_candidate_indices(
+        goalkeeper_records, resolved_active_season
+    )
     outfield_current = select_current_candidate_indices(outfield_records, resolved_active_season)
     gk_current = select_current_candidate_indices(goalkeeper_records, resolved_active_season)
 
@@ -817,34 +872,42 @@ def build_similarity_top10(
                 total_output_rows += _write_pool_similarities_numpy(
                     "outfield",
                     outfield_records,
+                    outfield_historical,
                     outfield_current,
                     OUTFIELD_FEATURES,
                     top_k,
+                    exclude_current_top_n,
                     writer,
                 )
                 total_output_rows += _write_pool_similarities_numpy(
                     "goalkeeper",
                     goalkeeper_records,
+                    gk_historical,
                     gk_current,
                     GOALKEEPER_FEATURES,
                     top_k,
+                    exclude_current_top_n,
                     writer,
                 )
             else:
                 total_output_rows += _write_pool_similarities_stdlib(
                     "outfield",
                     outfield_records,
+                    outfield_historical,
                     outfield_current,
                     OUTFIELD_FEATURES,
                     top_k,
+                    exclude_current_top_n,
                     writer,
                 )
                 total_output_rows += _write_pool_similarities_stdlib(
                     "goalkeeper",
                     goalkeeper_records,
+                    gk_historical,
                     gk_current,
                     GOALKEEPER_FEATURES,
                     top_k,
+                    exclude_current_top_n,
                     writer,
                 )
 
@@ -868,10 +931,13 @@ def build_similarity_top10(
         backend=backend,
         active_season=resolved_active_season,
         top_k=top_k,
+        exclude_current_top_n=exclude_current_top_n,
         min_feature_coverage=min_feature_coverage,
         outfield_targets=len(outfield_records),
+        outfield_historical_candidates=len(outfield_historical),
         outfield_current_candidates=len(outfield_current),
         goalkeeper_targets=len(goalkeeper_records),
+        goalkeeper_historical_candidates=len(gk_historical),
         goalkeeper_current_candidates=len(gk_current),
         skipped_low_coverage=skipped_low_coverage,
         total_output_rows=total_output_rows,
@@ -889,11 +955,13 @@ def print_summary_report(summary: SimilarityBuildSummary) -> None:
     lines = [
         f"Similarity Top-{summary.top_k} built ({summary.backend}) in {summary.elapsed_seconds:.2f}s: "
         f"{summary.out_file} ({_format_bytes(summary.out_file_bytes)})",
-        f"  - Active season: {summary.active_season} | Min feature coverage: {summary.min_feature_coverage:.0%}",
+        f"  - Active season: {summary.active_season} | Exclude current top-N from historical: {summary.exclude_current_top_n} | Min feature coverage: {summary.min_feature_coverage:.0%}",
         f"  - Targets: {total_targets:,} total "
         f"(outfield: {summary.outfield_targets:,}, goalkeeper: {summary.goalkeeper_targets:,}, "
         f"skipped low coverage: {summary.skipped_low_coverage:,})",
-        f"  - Current active pool: outfield={summary.outfield_current_candidates:,}, "
+        f"  - Historical past pool (<{summary.active_season}): outfield={summary.outfield_historical_candidates:,}, "
+        f"goalkeeper={summary.goalkeeper_historical_candidates:,}",
+        f"  - Current active pool (=={summary.active_season}): outfield={summary.outfield_current_candidates:,}, "
         f"goalkeeper={summary.goalkeeper_current_candidates:,}",
         f"  - Total output rows: {summary.total_output_rows:,}",
     ]
@@ -930,11 +998,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Number of top unique similar players per scope (default: 10).",
     )
     parser.add_argument(
+        "--exclude-current-top-n",
+        type=int,
+        default=DEFAULT_EXCLUDE_CURRENT_TOP_N,
+        help=(
+            "Exclude similar_player_ids from the target's top-N current matches when "
+            "selecting historical matches (default: 5)."
+        ),
+    )
+    parser.add_argument(
         "--active-season",
         type=int,
         default=None,
         help=(
-            "Active season year for current scope filtering "
+            "Active season year for current/historical scope filtering "
             "(default: max season_identity where is_current_season_identity == True)."
         ),
     )
@@ -959,6 +1036,7 @@ def main(argv: list[str] | None = None) -> int:
         gold_file=args.gold_file,
         out_file=args.out_file,
         top_k=args.top_k,
+        exclude_current_top_n=args.exclude_current_top_n,
         active_season=args.active_season,
         min_feature_coverage=args.min_feature_coverage,
         write_gzip=args.gzip,

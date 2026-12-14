@@ -263,20 +263,24 @@ class TestSimilarityTop10(unittest.TestCase):
             out_rows = _read_similarity_rows(out_path)
             self.assertEqual(tuple(out_rows[0].keys()), OUTPUT_COLUMNS)
 
-            # Hybrid FB (Defender) must match Deep Playmaker (Midfielder) at rank 1
-            fb_hist = [
+            # Hybrid FB (Defender) must match Deep Playmaker (Midfielder) at rank 1 in current scope
+            fb_curr = [
                 r for r in out_rows
-                if r["target_record_id"] == "p1_c1_2025" and r["scope"] == "historical"
+                if r["target_record_id"] == "p1_c1_2025" and r["scope"] == "current"
             ]
-            self.assertEqual(len(fb_hist), 2)
-            self.assertEqual(fb_hist[0]["pool"], "outfield")
-            self.assertEqual(fb_hist[0]["rank"], "1")
-            self.assertEqual(fb_hist[0]["similar_record_id"], "p2_c2_2025")
-            self.assertEqual(fb_hist[0]["similar_position"], "Midfielder")
-            self.assertEqual(fb_hist[0]["league_elo_gap"], "50.5")
-            self.assertTrue(float(fb_hist[0]["similarity_pct"]) > 95.0)
-            self.assertEqual(len(fb_hist[0]["top_3_closest_metrics"].split(";")), 3)
-            self.assertEqual(len(fb_hist[0]["top_2_diff_metrics"].split(";")), 2)
+            self.assertEqual(len(fb_curr), 2)
+            self.assertEqual(fb_curr[0]["pool"], "outfield")
+            self.assertEqual(fb_curr[0]["rank"], "1")
+            self.assertEqual(fb_curr[0]["similar_record_id"], "p2_c2_2025")
+            self.assertEqual(fb_curr[0]["similar_position"], "Midfielder")
+            self.assertEqual(fb_curr[0]["league_elo_gap"], "50.5")
+            self.assertTrue(float(fb_curr[0]["similarity_pct"]) > 95.0)
+            self.assertEqual(len(fb_curr[0]["top_3_closest_metrics"].split(";")), 3)
+            self.assertEqual(len(fb_curr[0]["top_2_diff_metrics"].split(";")), 2)
+
+            # Because all rows are in active_season=2025, historical (<2025) must be empty
+            hist_rows = [r for r in out_rows if r["scope"] == "historical"]
+            self.assertEqual(hist_rows, [])
 
             # Goalkeeper pool isolation: no outfield player ever matches GK and vice versa
             for r in out_rows:
@@ -286,11 +290,11 @@ class TestSimilarityTop10(unittest.TestCase):
                     self.assertEqual(r["pool"], "goalkeeper")
                     self.assertEqual(r["similar_position"], "Goalkeeper")
 
-            gk1_hist = [
+            gk1_curr = [
                 r for r in out_rows
-                if r["target_record_id"] == "gk1_c1_2025" and r["scope"] == "historical"
+                if r["target_record_id"] == "gk1_c1_2025" and r["scope"] == "current"
             ]
-            self.assertEqual(gk1_hist[0]["similar_record_id"], "gk2_c2_2025")
+            self.assertEqual(gk1_curr[0]["similar_record_id"], "gk2_c2_2025")
 
     def test_self_exclusion_historical_dedup_and_current_scope(self) -> None:
         rows = [
@@ -371,6 +375,19 @@ class TestSimilarityTop10(unittest.TestCase):
                 features=_outfield_profile(playmaking=2.0, defending=0.25, attacking=0.05, discipline=0.9),
             ),
             # Candidate D (mid-season transfer in 2026 with 2 qualified stints; highest minutes wins)
+            # Also has a 2025 past season nearly identical to Kroos 2023, which MUST be excluded
+            # from historical because player 9006 already appears in Kroos 2023's Top-5 current list.
+            _make_row(
+                record_id="candD_2025",
+                player_id="9006",
+                player_name="Transfer Mid",
+                team_name="Club Y1",
+                position="Midfielder",
+                season=2025,
+                last_season_seen=2026,
+                minutes=2400,
+                features=_outfield_profile(playmaking=2.2, defending=0.2, attacking=0.0, discipline=1.0),
+            ),
             _make_row(
                 record_id="candD_2026_lowmin",
                 player_id="9006",
@@ -474,6 +491,9 @@ class TestSimilarityTop10(unittest.TestCase):
             self.assertEqual(kroos_hist[0]["similar_record_id"], "candA_2022")
             # Candidate B (prior seasons only) is still eligible in historical scope
             self.assertIn("9002", hist_player_ids)
+            # No active_season (2026) rows may appear in historical scope
+            for r in kroos_hist:
+                self.assertFalse(r["similar_label"].endswith("| 2026"))
 
             # Check Kroos 2023 current scope
             kroos_curr = [
@@ -489,6 +509,138 @@ class TestSimilarityTop10(unittest.TestCase):
             # Only strictly qualified 2026 players (9006 and 9003) appear; 9006 uses highest-minutes stint
             self.assertEqual(curr_player_ids, ["9006", "9003"])
             self.assertEqual(kroos_curr[0]["similar_record_id"], "candD_2026_highmin")
+            # Player 9006 (and 9003) appeared in current Top-5 so must NOT appear in historical
+            self.assertNotIn("9006", hist_player_ids)
+            self.assertNotIn("9003", hist_player_ids)
+            self.assertTrue(set(hist_player_ids).isdisjoint(set(curr_player_ids[:5])))
+
+    def test_historical_excludes_active_season_and_current_top5_players(self) -> None:
+        rows: list[dict[str, object]] = [
+            # Target row in 2024
+            _make_row(
+                record_id="target_2024",
+                player_id="100",
+                player_name="Target Striker",
+                team_name="Club T",
+                position="Attacker",
+                season=2024,
+                last_season_seen=2025,
+                features=_outfield_profile(attacking=2.5, playmaking=0.5, defending=-1.0, discipline=0.4),
+            ),
+        ]
+
+        # 7 active players in 2026 who ALSO have closed 2025 seasons with near-identical profiles.
+        # Top 5 of these in 2026 will fill target_2024's Top-5 current list and MUST be excluded
+        # from target_2024's historical list; ranks 6-7 in 2026 remain eligible in historical via 2025.
+        for rank_idx in range(1, 8):
+            pid = str(200 + rank_idx)
+            delta = rank_idx * 0.15
+            # 2026 active season (progressively further from target)
+            rows.append(
+                _make_row(
+                    record_id=f"active{rank_idx}_2026",
+                    player_id=pid,
+                    player_name=f"Active Player {rank_idx}",
+                    team_name="Club A",
+                    position="Attacker",
+                    season=2026,
+                    last_season_seen=2026,
+                    is_current_season=True,
+                    features=_outfield_profile(
+                        attacking=2.5 - delta,
+                        playmaking=0.5 + delta * 0.4,
+                        defending=-1.0 + delta * 0.5,
+                        discipline=0.4,
+                    ),
+                )
+            )
+            # 2025 past season (even closer to target, to verify Top-5 current exclusion actually filters them)
+            rows.append(
+                _make_row(
+                    record_id=f"active{rank_idx}_2025",
+                    player_id=pid,
+                    player_name=f"Active Player {rank_idx}",
+                    team_name="Club A",
+                    position="Attacker",
+                    season=2025,
+                    last_season_seen=2026,
+                    features=_outfield_profile(
+                        attacking=2.48 - rank_idx * 0.02,
+                        playmaking=0.5,
+                        defending=-1.0,
+                        discipline=0.4,
+                    ),
+                )
+            )
+
+        # 3 purely past-season players (not in 2026)
+        for past_idx in range(1, 4):
+            rows.append(
+                _make_row(
+                    record_id=f"past{past_idx}_2023",
+                    player_id=str(300 + past_idx),
+                    player_name=f"Past Legend {past_idx}",
+                    team_name="Club P",
+                    position="Attacker",
+                    season=2023,
+                    last_season_seen=2023,
+                    features=_outfield_profile(
+                        attacking=2.2 - past_idx * 0.2,
+                        playmaking=0.3,
+                        defending=-0.8,
+                        discipline=0.2,
+                    ),
+                )
+            )
+
+        from scripts import build_similarity_top10 as mod
+
+        backends = [True, False] if mod.np is not None else [True]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            gold_path = tmp / "gold.csv"
+            _write_csv(gold_path, rows)
+
+            for force_stdlib in backends:
+                out_path = tmp / f"sim_{'stdlib' if force_stdlib else 'numpy'}.csv"
+                summary = build_similarity_top10(
+                    gold_file=gold_path,
+                    out_file=out_path,
+                    top_k=5,
+                    exclude_current_top_n=5,
+                    force_stdlib=force_stdlib,
+                )
+                self.assertEqual(summary.active_season, 2026)
+                out_rows = _read_similarity_rows(out_path)
+
+                # Global invariant: NO historical row may ever reference season == active_season (2026)
+                all_hist = [r for r in out_rows if r["scope"] == "historical"]
+                self.assertTrue(len(all_hist) > 0)
+                for r in all_hist:
+                    self.assertFalse(
+                        r["similar_label"].endswith("| 2026"),
+                        f"Active season 2026 leaked into historical: {r}",
+                    )
+
+                t_curr = [
+                    r for r in out_rows
+                    if r["target_record_id"] == "target_2024" and r["scope"] == "current"
+                ]
+                t_hist = [
+                    r for r in out_rows
+                    if r["target_record_id"] == "target_2024" and r["scope"] == "historical"
+                ]
+                self.assertEqual(len(t_curr), 5)
+                self.assertEqual(len(t_hist), 5)
+
+                curr_top5_ids = {r["similar_player_id"] for r in t_curr}
+                hist_ids = {r["similar_player_id"] for r in t_hist}
+
+                # Zero overlap between target's historical list and Top-5 current list
+                self.assertEqual(curr_top5_ids & hist_ids, set())
+                # Active players ranked 6th & 7th in current (206, 207) remain eligible via their 2025 seasons
+                self.assertIn("206", hist_ids)
+                self.assertIn("207", hist_ids)
 
     def test_numpy_and_stdlib_backends_match_when_numpy_available(self) -> None:
         from scripts import build_similarity_top10 as mod
@@ -496,26 +648,46 @@ class TestSimilarityTop10(unittest.TestCase):
         if mod.np is None:
             self.skipTest("numpy not installed; skipping backend parity check")
 
-        rows = [
-            _make_row(
-                record_id=f"p{i}_2025",
-                player_id=str(i),
-                player_name=f"Player {i}",
-                team_name="Club A",
-                position="Midfielder" if i % 2 == 0 else "Defender",
-                season=2025,
-                last_season_seen=2025,
-                is_current_season=True,
-                league_avg_elo=1600.0 + i * 10.0,
-                features=_outfield_profile(
-                    attacking=(i % 3) * 0.7,
-                    playmaking=((i + 1) % 4) * 0.6,
-                    defending=((i + 2) % 3) * 0.8,
-                    discipline=(i % 2) * 0.5,
-                ),
+        rows: list[dict[str, object]] = []
+        for i in range(1, 9):
+            rows.append(
+                _make_row(
+                    record_id=f"p{i}_2025",
+                    player_id=str(i),
+                    player_name=f"Player {i}",
+                    team_name="Club A",
+                    position="Midfielder" if i % 2 == 0 else "Defender",
+                    season=2025,
+                    last_season_seen=2025,
+                    is_current_season=True,
+                    league_avg_elo=1600.0 + i * 10.0,
+                    features=_outfield_profile(
+                        attacking=(i % 3) * 0.7,
+                        playmaking=((i + 1) % 4) * 0.6,
+                        defending=((i + 2) % 3) * 0.8,
+                        discipline=(i % 2) * 0.5,
+                    ),
+                )
             )
-            for i in range(1, 9)
-        ]
+            rows.append(
+                _make_row(
+                    record_id=f"p{i}_2024",
+                    player_id=str(i),
+                    player_name=f"Player {i}",
+                    team_name="Club A",
+                    position="Midfielder" if i % 2 == 0 else "Defender",
+                    season=2024,
+                    last_season_seen=2025,
+                    is_current_season=False,
+                    league_avg_elo=1595.0 + i * 10.0,
+                    features=_outfield_profile(
+                        attacking=((i + 1) % 3) * 0.65,
+                        playmaking=(i % 4) * 0.55,
+                        defending=((i + 1) % 3) * 0.75,
+                        discipline=((i + 1) % 2) * 0.5,
+                    ),
+                )
+            )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
@@ -524,8 +696,12 @@ class TestSimilarityTop10(unittest.TestCase):
             out_numpy = tmp / "sim_numpy.csv"
             _write_csv(gold_path, rows)
 
-            s1 = build_similarity_top10(gold_path, out_stdlib, top_k=3, force_stdlib=True)
-            s2 = build_similarity_top10(gold_path, out_numpy, top_k=3, force_stdlib=False)
+            s1 = build_similarity_top10(
+                gold_path, out_stdlib, top_k=3, exclude_current_top_n=2, force_stdlib=True
+            )
+            s2 = build_similarity_top10(
+                gold_path, out_numpy, top_k=3, exclude_current_top_n=2, force_stdlib=False
+            )
             self.assertEqual(s1.backend, "stdlib")
             self.assertEqual(s2.backend, "numpy")
             key_cols = (
@@ -540,6 +716,8 @@ class TestSimilarityTop10(unittest.TestCase):
             )
             r1 = [{k: row[k] for k in key_cols} for row in _read_similarity_rows(out_stdlib)]
             r2 = [{k: row[k] for k in key_cols} for row in _read_similarity_rows(out_numpy)]
+            self.assertTrue(any(row["scope"] == "historical" for row in r1))
+            self.assertTrue(any(row["scope"] == "current" for row in r1))
             self.assertEqual(r1, r2)
 
 

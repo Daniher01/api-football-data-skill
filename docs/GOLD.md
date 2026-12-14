@@ -178,8 +178,8 @@ Dentro de cada pool:
 
 Para cada fila objetivo (`target_record_id`) se generan dos listas Top-K independientes, excluyendo siempre cualquier coincidencia del propio jugador (`similar_player_id != target.player_id`):
 
-- **`historical`**: compara contra todas las filas calificadas del pool (`2021`–`2026`). Aplica **deduplicación estricta por `similar_player_id`**, conservando como máximo **1 temporada por jugador candidato** (gana la temporada con mayor similitud coseno) hasta completar los `K` jugadores únicos.
 - **`current`**: compara estrictamente contra filas calificadas de la temporada activa (`season_identity == active_season`, actualmente `2026`), sin respaldo (*fallback*) a temporadas anteriores aunque `last_season_seen_identity == active_season`. Si un jugador cuenta con más de una etapa calificada en `active_season` (por ejemplo, tras un traspaso a mitad de temporada), se conserva exactamente **1 registro** eligiendo el de mayor `minutes_participation` (con desempate determinista por `record_id_identity`). Por defecto `active_season` toma el máximo `season_identity` con `is_current_season_identity == True`.
+- **`historical`**: compara estrictamente contra **temporadas pasadas cerradas** (`season_identity < active_season`, actualmente `2021`–`2025`). Además de excluir al propio jugador (`target.player_id`), excluye todos los `similar_player_id` que ya aparecieron en los primeros `--exclude-current-top-n` resultados (por defecto `5`) de la lista `current` del mismo objetivo, evitando solapamiento entre ambas vistas. Aplica **deduplicación estricta por `similar_player_id`**, conservando como máximo **1 temporada por jugador candidato** (gana la temporada con mayor similitud coseno) hasta completar los `K` jugadores históricos únicos.
 
 ### 6.4 Esquema normalizado (13 columnas)
 
