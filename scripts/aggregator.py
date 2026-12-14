@@ -253,10 +253,40 @@ def _p90(value: int | float, minutes: int) -> float | None:
     return round((value / minutes) * 90.0, 3)
 
 
+_POSITION_MAP: dict[str, str] = {
+    "attacker": "Attacker",
+    "forward": "Attacker",
+    "striker": "Attacker",
+    "winger": "Attacker",
+    "midfielder": "Midfielder",
+    "defender": "Defender",
+    "goalkeeper": "Goalkeeper",
+}
+
+
+def normalize_position(raw: str | None) -> str | None:
+    """Normalize raw API-Football position strings to the 4 canonical positions or None."""
+    if not raw or not isinstance(raw, str):
+        return None
+    return _POSITION_MAP.get(raw.strip().lower())
+
+
 def _pct(numerator: int | float, denominator: int | float, decimals: int = 2) -> float | None:
     if denominator <= 0:
         return None
     return round((numerator / denominator) * 100.0, decimals)
+
+
+def _capped_pct(
+    numerator: int | float,
+    denominator: int | float,
+    decimals: int = 2,
+    cap: float = 100.0,
+) -> float | None:
+    pct = _pct(numerator, denominator, decimals=decimals)
+    if pct is None:
+        return None
+    return min(pct, cap)
 
 
 def _ratio(numerator: int | float, denominator: int | float, decimals: int = 3) -> float | None:
@@ -360,7 +390,7 @@ def extract_competition_rows(
                         "birth_date_identity": birth_date,
                         "age_identity": _compute_age(birth_date, stat_season, fallback_age),
                         "nationality_identity": nationality,
-                        "position_identity": games.get("position") or "",
+                        "position_identity": normalize_position(games.get("position")),
                         "season_identity": stat_season,
                         "team_id_identity": team_id,
                         "team_name_identity": team.get("name") or "",
@@ -581,10 +611,10 @@ def extract_team_context_and_share(
         "goals_for_pg_club_context": round(gf / played, 2) if played > 0 else None,
         "goals_against_pg_club_context": round(ga / played, 2) if played > 0 else None,
         "clean_sheet_pct_club_context": _pct(clean_sheets, played),
-        "minutes_share_pct_club_share": _pct(player_minutes, played * 90),
-        "goal_share_pct_club_share": _pct(player_goals, gf),
-        "ga_share_pct_club_share": _pct(player_goals + player_assists, gf),
-        "card_share_pct_club_share": _pct(player_cards, team_cards),
+        "minutes_share_pct_club_share": _capped_pct(player_minutes, played * 90),
+        "goal_share_pct_club_share": _capped_pct(player_goals, gf),
+        "ga_share_pct_club_share": _capped_pct(player_goals + player_assists, gf),
+        "card_share_pct_club_share": _capped_pct(player_cards, team_cards),
     }
 
 
@@ -689,9 +719,22 @@ def aggregate_by_season(
         inj_raw = injuries_by_season.get(season) if injuries_by_season is not None else None
         availability = aggregate_injuries(inj_raw, appearances=appearances, team_id=team_id)
 
-        # Club context & shares enrichment
+        # Club context & shares enrichment (strictly scoped to primary_league_id)
         team_stats = team_stats_by_key.get((season, team_id)) if team_stats_by_key is not None else None
-        club_ctx = extract_team_context_and_share(team_stats, primary_league_row=primary)
+        primary_league_id = primary.get("league_id_identity")
+        if primary_league_id is not None:
+            primary_league_items = [r for r in items if r.get("league_id_identity") == primary_league_id]
+        else:
+            primary_league_items = [primary]
+        primary_league_totals = {
+            "minutes_participation": sum(r["minutes_participation"] for r in primary_league_items),
+            "goals_offensive": sum(r["goals_offensive"] for r in primary_league_items),
+            "assists_offensive": sum(r["assists_offensive"] for r in primary_league_items),
+            "yellow_cards_defensive": sum(r["yellow_cards_defensive"] for r in primary_league_items),
+            "yellowred_cards_defensive": sum(r["yellowred_cards_defensive"] for r in primary_league_items),
+            "red_cards_defensive": sum(r["red_cards_defensive"] for r in primary_league_items),
+        }
+        club_ctx = extract_team_context_and_share(team_stats, primary_league_row=primary_league_totals)
 
         # ClubElo enrichment
         elo_info = (elo_by_key or {}).get(
@@ -736,7 +779,7 @@ def aggregate_by_season(
             "birth_date_identity": primary["birth_date_identity"],
             "age_identity": primary["age_identity"],
             "nationality_identity": primary["nationality_identity"],
-            "position_identity": primary["position_identity"],
+            "position_identity": normalize_position(primary.get("position_identity")),
             "sub_position_identity": sub_position,
             "preferred_foot_identity": preferred_foot,
             "season_identity": season,

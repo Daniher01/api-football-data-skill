@@ -17,6 +17,7 @@ from scripts.aggregator import (
     extract_competition_rows,
     extract_team_context_and_share,
     is_included_competition,
+    normalize_position,
 )
 from scripts.client import (
     ApiFootballClient,
@@ -293,6 +294,111 @@ class TestAggregatorMath(unittest.TestCase):
         self.assertIsNone(season_rows[0]["goals_p90_offensive"])
         self.assertIsNone(season_rows[0]["tackles_total_p90_defensive"])
         self.assertIsNone(season_rows[0]["rating_weighted_participation"])
+
+    def test_normalize_position_maps_forward_variants_to_attacker(self) -> None:
+        self.assertEqual(normalize_position("Forward"), "Attacker")
+        self.assertEqual(normalize_position("forward"), "Attacker")
+        self.assertEqual(normalize_position("Attacker"), "Attacker")
+        self.assertEqual(normalize_position("Striker"), "Attacker")
+        self.assertEqual(normalize_position("Winger"), "Attacker")
+        self.assertEqual(normalize_position("Midfielder"), "Midfielder")
+        self.assertEqual(normalize_position("Defender"), "Defender")
+        self.assertEqual(normalize_position("Goalkeeper"), "Goalkeeper")
+        self.assertIsNone(normalize_position(""))
+        self.assertIsNone(normalize_position(None))
+        self.assertIsNone(normalize_position("Unknown"))
+
+        payload = {
+            2024: [
+                {
+                    "player": {"id": 874, "name": "Cristiano Ronaldo", "birth": {"date": "1985-02-05"}, "nationality": "Portugal"},
+                    "statistics": [
+                        {
+                            "team": {"id": 2939, "name": "Al-Nassr"},
+                            "league": {"id": 307, "name": "Pro League", "country": "Saudi Arabia", "season": 2024},
+                            "games": {"appearences": 30, "lineups": 30, "minutes": 2650, "position": "Forward"},
+                            "substitutes": {"in": 0, "out": 2, "bench": 0},
+                        }
+                    ],
+                }
+            ]
+        }
+        comp_rows = extract_competition_rows(payload)
+        self.assertEqual(len(comp_rows), 1)
+        self.assertEqual(comp_rows[0]["position_identity"], "Attacker")
+
+        # Also verify aggregate_by_season normalizes raw position_identity if passed directly
+        comp_rows[0]["position_identity"] = "Forward"
+        season_rows = aggregate_by_season(comp_rows)
+        self.assertEqual(len(season_rows), 1)
+        self.assertEqual(season_rows[0]["position_identity"], "Attacker")
+
+    def test_club_shares_scoped_to_primary_league_and_capped_at_100(self) -> None:
+        payload = {
+            2024: [
+                {
+                    "player": {"id": 77, "name": "Ironman", "birth": {"date": "1998-06-01"}, "nationality": "Spain"},
+                    "statistics": [
+                        {
+                            "team": {"id": 530, "name": "Atletico Madrid"},
+                            "league": {"id": 140, "name": "La Liga", "country": "Spain", "season": 2024},
+                            "games": {
+                                "appearences": 30,
+                                "lineups": 30,
+                                "minutes": 2700,
+                                "position": "Attacker",
+                            },
+                            "substitutes": {"in": 0, "out": 0, "bench": 0},
+                            "goals": {"total": 20, "assists": 10},
+                            "cards": {"yellow": 6, "yellowred": 0, "red": 0},
+                        },
+                        {
+                            "team": {"id": 530, "name": "Atletico Madrid"},
+                            "league": {"id": 2, "name": "UEFA Champions League", "country": "World", "season": 2024},
+                            "games": {
+                                "appearences": 10,
+                                "lineups": 10,
+                                "minutes": 900,
+                                "position": "Attacker",
+                            },
+                            "substitutes": {"in": 0, "out": 0, "bench": 0},
+                            "goals": {"total": 12, "assists": 4},
+                            "cards": {"yellow": 3, "yellowred": 0, "red": 1},
+                        },
+                    ],
+                }
+            ]
+        }
+        comp_rows = extract_competition_rows(payload)
+        season_rows = aggregate_by_season(
+            comp_rows=comp_rows,
+            team_stats_by_key={(2024, 530): _sample_team_stats()},  # 30 matches, 60 GF, 60 cards
+        )
+        self.assertEqual(len(season_rows), 1)
+        row = season_rows[0]
+        # Total minutes across comps = 3600, but primary league = 2700 / (30*90) = 100.0%
+        self.assertEqual(row["minutes_participation"], 3600)
+        self.assertEqual(row["minutes_share_pct_club_share"], 100.0)
+        self.assertLessEqual(row["minutes_share_pct_club_share"], 100.0)
+        # Primary league goals = 20/60 = 33.33% (not 32/60), G+A = 30/60 = 50.0%, cards = 6/60 = 10.0%
+        self.assertAlmostEqual(row["goal_share_pct_club_share"], 33.33, places=2)
+        self.assertAlmostEqual(row["ga_share_pct_club_share"], 50.0, places=2)
+        self.assertAlmostEqual(row["card_share_pct_club_share"], 10.0, places=2)
+
+        # Extra time / stale team_stats edge case: player_minutes > played*90 must cap at 100.0
+        extra_time_row = {
+            "minutes_participation": 2760,
+            "goals_offensive": 65,
+            "assists_offensive": 10,
+            "yellow_cards_defensive": 70,
+            "yellowred_cards_defensive": 0,
+            "red_cards_defensive": 0,
+        }
+        capped = extract_team_context_and_share(_sample_team_stats(), primary_league_row=extra_time_row)
+        self.assertEqual(capped["minutes_share_pct_club_share"], 100.0)
+        self.assertEqual(capped["goal_share_pct_club_share"], 100.0)
+        self.assertEqual(capped["ga_share_pct_club_share"], 100.0)
+        self.assertEqual(capped["card_share_pct_club_share"], 100.0)
 
 
 class TestInjuryAggregation(unittest.TestCase):
