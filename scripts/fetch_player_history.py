@@ -30,6 +30,7 @@ from scripts.client import (
 )
 from scripts.clubelo import ClubEloClient
 from scripts.raw_store import DEFAULT_RAW_DIR, RawDataLakeStore, slugify
+from scripts.transfermarkt import TransfermarktClient
 
 
 DEFAULT_OUT_DIR = Path("data_lake") / "gold"
@@ -176,6 +177,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-injuries", action="store_true", help="Skip /injuries enrichment.")
     parser.add_argument("--skip-team-context", action="store_true", help="Skip /teams/statistics enrichment.")
     parser.add_argument("--skip-elo", action="store_true", help="Skip ClubElo enrichment.")
+    parser.add_argument("--skip-transfermarkt", action="store_true", help="Skip Transfermarkt enrichment.")
     parser.add_argument("--no-cache", action="store_true", help="Bypass local disk cache and raw lake reads.")
     parser.add_argument(
         "--no-wait",
@@ -520,12 +522,37 @@ def main(argv: list[str] | None = None) -> int:
             seen_pairs.add(pair)
             elo_by_key[pair] = elo_client.lookup_team_elo(row["team_name_identity"], row["season_identity"])
 
+    # 4b. Transfermarkt enrichment (optional, local Bronze dataset, does not consume API-Football quota)
+    market_by_record: dict[tuple[int, int, int], dict[str, Any]] = {}
+    if not args.skip_transfermarkt:
+        tm_client = TransfermarktClient(
+            raw_dir=raw_store.raw_dir,
+            allow_download=not args.offline,
+            offline=args.offline,
+        )
+        for row in comp_rows:
+            pid_val = row.get("player_id_identity")
+            tid_val = row.get("team_id_identity")
+            season_val = row.get("season_identity")
+            if pid_val is None or tid_val is None or season_val is None:
+                continue
+            record_key = (int(pid_val), int(tid_val), int(season_val))
+            if record_key in market_by_record:
+                continue
+            market_by_record[record_key] = tm_client.lookup_player_season(
+                player_name=row["player_name_identity"],
+                birth_date=row["birth_date_identity"],
+                team_name=row["team_name_identity"],
+                season=int(season_val),
+            )
+
     # 5. Aggregate & export Gold CSV
     season_rows = aggregate_by_season(
         comp_rows=comp_rows,
         injuries_by_season=injuries_by_season,
         team_stats_by_key=team_stats_by_key,
         elo_by_key=elo_by_key,
+        market_by_record=market_by_record or None,
     )
 
     player_slug = slugify(player_label, fallback="player")

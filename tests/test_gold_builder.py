@@ -1,8 +1,9 @@
-"""Unit tests for the 96-column Gold schema and offline build_gold_lake.py consolidator."""
+"""Unit tests for the 100-column Silver/Gold schema and offline build_gold_lake.py consolidator."""
 
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 import re
 import tempfile
@@ -109,20 +110,25 @@ def _sample_team_stats(played: int, wins: int, gf: int, ga: int, formation: str 
 
 
 class TestGoldSchemaAndConfig(unittest.TestCase):
-    def test_exact_96_column_schema_matches_data_dictionary(self) -> None:
+    def test_exact_100_column_schema_matches_data_dictionary(self) -> None:
         text = SILVER_DICTIONARY_PATH.read_text(encoding="utf-8")
         dict_columns = re.findall(r"^\|\s*`([a-z0-9_]+)`\s*\|", text, flags=re.MULTILINE)
 
-        self.assertEqual(len(dict_columns), 96)
-        self.assertEqual(len(BY_SEASON_COLUMNS), 96)
+        self.assertEqual(len(dict_columns), 100)
+        self.assertEqual(len(BY_SEASON_COLUMNS), 100)
         self.assertEqual(BY_SEASON_COLUMNS, dict_columns)
 
-        # Verify exact positions of identity columns and absence of activity_status_identity
+        # Verify exact positions of identity & market columns and absence of activity_status_identity
         self.assertEqual(BY_SEASON_COLUMNS[0], "record_id_identity")
         self.assertEqual(BY_SEASON_COLUMNS[1], "record_label_identity")
         self.assertEqual(BY_SEASON_COLUMNS[2], "player_id_identity")
+        idx_pos = BY_SEASON_COLUMNS.index("position_identity")
+        self.assertEqual(BY_SEASON_COLUMNS[idx_pos + 1], "sub_position_identity")
+        self.assertEqual(BY_SEASON_COLUMNS[idx_pos + 2], "preferred_foot_identity")
         idx_current = BY_SEASON_COLUMNS.index("is_current_season_identity")
         self.assertEqual(BY_SEASON_COLUMNS[idx_current + 1], "last_season_seen_identity")
+        self.assertEqual(BY_SEASON_COLUMNS[-2], "market_value_eur_market")
+        self.assertEqual(BY_SEASON_COLUMNS[-1], "contract_expiration_date_market")
         self.assertNotIn("activity_status_identity", BY_SEASON_COLUMNS)
 
     def test_competitions_config_active_season_metadata(self) -> None:
@@ -352,6 +358,27 @@ class TestBuildGoldLake(unittest.TestCase):
         (elo_cache_dir / "2024-01-15.csv").write_text(snapshot_csv, encoding="utf-8")
         (elo_cache_dir / "2027-01-15.csv").write_text(snapshot_csv, encoding="utf-8")
 
+        # Offline Transfermarkt synthetic Bronze dataset (Pedri + L. Unbehaun matched; Veteran Player unmatched)
+        tm_dir = raw_dir / "_transfermarkt"
+        tm_dir.mkdir(parents=True, exist_ok=True)
+        tm_players = (
+            "player_id,first_name,last_name,name,last_season,date_of_birth,sub_position,foot,"
+            "contract_expiration_date,current_club_name,market_value_in_eur\n"
+            "683840,,Pedri,Pedri,2025,2002-11-25 00:00:00,Central Midfield,right,"
+            "2030-06-30 00:00:00,FC Barcelona,120000000\n"
+            "406640,Luca,Unbehaun,Luca Unbehaun,2023,2001-02-27 00:00:00,Goalkeeper,right,"
+            "2026-06-30 00:00:00,Borussia Dortmund,500000\n"
+        )
+        tm_valuations = (
+            "player_id,date,market_value_in_eur,current_club_name\n"
+            "683840,2025-12-20,110000000,FC Barcelona\n"
+            "406640,2022-11-09,600000,Borussia Dortmund\n"
+        )
+        with gzip.open(tm_dir / "players.csv.gz", "wt", encoding="utf-8") as fh:
+            fh.write(tm_players)
+        with gzip.open(tm_dir / "player_valuations.csv.gz", "wt", encoding="utf-8") as fh:
+            fh.write(tm_valuations)
+
     def test_multi_league_multi_season_deduplication_and_status(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -377,6 +404,9 @@ class TestBuildGoldLake(unittest.TestCase):
             # 2 of 4 rows have Elo snapshots cached (2023 and 2026; 2022 and 2025 not cached)
             self.assertEqual(summary.elo_matched_rows, 2)
             self.assertAlmostEqual(summary.elo_match_rate_pct, 50.0, places=2)
+            # 3 of 4 rows match Transfermarkt (Pedri 2025 & 2026, L. Unbehaun 2022; Veteran Player unmatched)
+            self.assertEqual(summary.tm_matched_rows, 3)
+            self.assertAlmostEqual(summary.tm_match_rate_pct, 75.0, places=2)
 
             # Verify no leftover .tmp files
             tmp_files = list(out_file.parent.glob("*.tmp"))
@@ -423,27 +453,40 @@ class TestBuildGoldLake(unittest.TestCase):
             self.assertEqual(r_2026["team_elo_elo"], "1900.0")
             self.assertEqual(r_2026["league_avg_elo_elo"], "1850.0")
             self.assertEqual(r_2026["team_vs_league_elo_diff_elo"], "50.0")
+            # Offline Transfermarkt matched (Pedri 2026: falls back to players.csv.gz 120M since 2025-12-20 > 18m before 2027-06-30)
+            self.assertEqual(r_2026["sub_position_identity"], "Central Midfield")
+            self.assertEqual(r_2026["preferred_foot_identity"], "right")
+            self.assertEqual(r_2026["market_value_eur_market"], "120000000")
+            self.assertEqual(r_2026["contract_expiration_date_market"], "2030-06-30")
 
             # Check player 100's prior season (2025): not current season, global last_season_seen is 2026
             r_2025 = rows["100_529_2025"]
             self.assertEqual(r_2025["record_label_identity"], "Pedri | Barcelona | 2025")
             self.assertEqual(r_2025["is_current_season_identity"], "False")
             self.assertEqual(r_2025["last_season_seen_identity"], "2026")
+            self.assertEqual(r_2025["market_value_eur_market"], "110000000")
 
-            # Check player 200 (last seen 2023)
+            # Check player 200 (last seen 2023) - unmatched in Transfermarkt -> safe defaults
             r_2023 = rows["200_541_2023"]
             self.assertEqual(r_2023["record_label_identity"], "Veteran Player | Real Madrid | 2023")
             self.assertEqual(r_2023["is_current_season_identity"], "False")
             self.assertEqual(r_2023["last_season_seen_identity"], "2023")
             self.assertEqual(r_2023["team_elo_elo"], "1950.0")
+            self.assertEqual(r_2023["preferred_foot_identity"], "unknown")
+            self.assertEqual(r_2023["sub_position_identity"], "")
+            self.assertEqual(r_2023["market_value_eur_market"], "")
+            self.assertEqual(r_2023["contract_expiration_date_market"], "")
 
-            # Check 0-minute / 0-appearance player (ID 300): kept in Gold with non-empty last_season_seen=2022
+            # Check 0-minute / 0-appearance player (ID 300): kept in Gold with abbreviated TM match ("L. Unbehaun")
             r_2022 = rows["300_165_2022"]
             self.assertEqual(r_2022["record_label_identity"], "L. Unbehaun | Borussia Dortmund | 2022")
             self.assertEqual(r_2022["is_current_season_identity"], "False")
             self.assertEqual(r_2022["last_season_seen_identity"], "2022")
             self.assertEqual(r_2022["appearances_participation"], "0")
             self.assertEqual(r_2022["minutes_participation"], "0")
+            self.assertEqual(r_2022["sub_position_identity"], "Goalkeeper")
+            self.assertEqual(r_2022["preferred_foot_identity"], "right")
+            self.assertEqual(r_2022["market_value_eur_market"], "600000")
 
     def test_cli_entrypoint_with_active_season_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

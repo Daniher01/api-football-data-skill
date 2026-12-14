@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any
 
 
-# Exact column schema matching docs/SILVER.md (96 columns)
+# Exact column schema matching docs/SILVER.md (100 columns)
 BY_SEASON_COLUMNS: list[str] = [
     # 1. Identity (_identity)
     "record_id_identity",
@@ -18,6 +18,8 @@ BY_SEASON_COLUMNS: list[str] = [
     "age_identity",
     "nationality_identity",
     "position_identity",
+    "sub_position_identity",
+    "preferred_foot_identity",
     "season_identity",
     "is_current_season_identity",
     "last_season_seen_identity",
@@ -112,6 +114,9 @@ BY_SEASON_COLUMNS: list[str] = [
     "team_elo_elo",
     "league_avg_elo_elo",
     "team_vs_league_elo_diff_elo",
+    # 8. Market Value & Contract (_market)
+    "market_value_eur_market",
+    "contract_expiration_date_market",
 ]
 
 BY_COMPETITION_COLUMNS: list[str] = [
@@ -594,6 +599,7 @@ def aggregate_by_season(
     elo_by_key: dict[tuple[int, int], dict[str, float | None]] | None = None,
     current_season: int | None = None,
     last_season_by_player: dict[int, int] | None = None,
+    market_by_record: dict[tuple[int, int, int], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Aggregate competition-level rows into the primary player-season-club dataset."""
     active_season = current_season if current_season is not None else infer_current_season()
@@ -695,6 +701,19 @@ def aggregate_by_season(
             },
         )
 
+        # Transfermarkt enrichment (keyed by (player_id, team_id, season))
+        market_info = (
+            (market_by_record or {}).get((player_id, team_id, season))
+            if player_id is not None
+            else None
+        ) or {}
+        sub_position = market_info.get("sub_position_identity") or None
+        preferred_foot = market_info.get("preferred_foot_identity") or "unknown"
+        market_value_eur = market_info.get("market_value_eur_market")
+        if market_value_eur == 0:
+            market_value_eur = None
+        contract_expiration = market_info.get("contract_expiration_date_market") or None
+
         distinct_leagues = {
             r.get("league_id_identity") or r.get("league_name_identity")
             for r in items
@@ -716,6 +735,8 @@ def aggregate_by_season(
             "age_identity": primary["age_identity"],
             "nationality_identity": primary["nationality_identity"],
             "position_identity": primary["position_identity"],
+            "sub_position_identity": sub_position,
+            "preferred_foot_identity": preferred_foot,
             "season_identity": season,
             "is_current_season_identity": season == active_season,
             "last_season_seen_identity": last_season_seen,
@@ -797,6 +818,9 @@ def aggregate_by_season(
             "team_elo_elo": elo_info.get("team_elo_elo"),
             "league_avg_elo_elo": elo_info.get("league_avg_elo_elo"),
             "team_vs_league_elo_diff_elo": elo_info.get("team_vs_league_elo_diff_elo"),
+            # 8. Market Value & Contract
+            "market_value_eur_market": market_value_eur,
+            "contract_expiration_date_market": contract_expiration,
         }
         season_rows.append(row)
 

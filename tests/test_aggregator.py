@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 import tempfile
@@ -25,6 +26,7 @@ from scripts.client import (
 )
 from scripts.clubelo import ClubEloClient
 from scripts.raw_store import RawDataLakeStore
+from scripts.transfermarkt import TransfermarktClient, empty_market_record
 from scripts import fetch_player_history
 
 
@@ -40,6 +42,7 @@ VALID_SUFFIXES = (
     "_club_context",
     "_club_share",
     "_elo",
+    "_market",
 )
 
 
@@ -418,6 +421,11 @@ class TestCliSingleCsvDefault(unittest.TestCase):
                     "lookup_team_elo",
                     return_value={"team_elo_elo": 1860.0, "league_avg_elo_elo": 1710.0, "team_vs_league_elo_diff_elo": 150.0},
                 ),
+                mock.patch.object(
+                    TransfermarktClient,
+                    "lookup_player_season",
+                    return_value=empty_market_record(),
+                ),
             ):
                 rc = fetch_player_history.main(
                     ["--player-id", "6009", "--seasons", "2024", "--raw-dir", str(raw_dir), "--out-dir", str(out_dir)]
@@ -518,6 +526,11 @@ class TestBronzeRawDataLakeAndOffline(unittest.TestCase):
                     "lookup_team_elo",
                     return_value={"team_elo_elo": 1910.0, "league_avg_elo_elo": 1720.0, "team_vs_league_elo_diff_elo": 190.0},
                 ),
+                mock.patch.object(
+                    TransfermarktClient,
+                    "lookup_player_season",
+                    return_value=empty_market_record(),
+                ),
             ):
                 rc = fetch_player_history.main(
                     [
@@ -573,6 +586,11 @@ class TestBronzeRawDataLakeAndOffline(unittest.TestCase):
                     "lookup_team_elo",
                     return_value={"team_elo_elo": 1910.0, "league_avg_elo_elo": 1720.0, "team_vs_league_elo_diff_elo": 190.0},
                 ),
+                mock.patch.object(
+                    TransfermarktClient,
+                    "lookup_player_season",
+                    return_value=empty_market_record(),
+                ),
             ):
                 rc1 = fetch_player_history.main(
                     ["--player-id", "133609", "--seasons", "2024", "--raw-dir", str(raw_dir), "--out-dir", str(out_dir)]
@@ -613,6 +631,11 @@ class TestBronzeRawDataLakeAndOffline(unittest.TestCase):
                     ClubEloClient,
                     "lookup_team_elo",
                     return_value={"team_elo_elo": 1910.0, "league_avg_elo_elo": 1720.0, "team_vs_league_elo_diff_elo": 190.0},
+                ),
+                mock.patch.object(
+                    TransfermarktClient,
+                    "lookup_player_season",
+                    return_value=empty_market_record(),
                 ),
             ):
                 rc1 = fetch_player_history.main(
@@ -699,6 +722,109 @@ class TestBronzeRawDataLakeAndOffline(unittest.TestCase):
             content = gold_csv.read_text(encoding="utf-8")
             self.assertIn("Pedri", content)
             self.assertIn("4-4-2", content)
+
+
+class TestTransfermarktClient(unittest.TestCase):
+    @staticmethod
+    def _write_gz(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(path, "wt", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def _create_synthetic_tm_dir(self, tm_dir: Path) -> None:
+        players_csv = (
+            "player_id,first_name,last_name,name,last_season,date_of_birth,sub_position,foot,"
+            "contract_expiration_date,current_club_name,market_value_in_eur\n"
+            "28003,Lionel,Messi,Lionel Messi,2025,1987-06-24 00:00:00,Right Winger,left,"
+            "2025-12-31 00:00:00,Inter Miami CF,20000000\n"
+            "59027,Roman,Bürki,Roman Bürki,2025,1990-11-14 00:00:00,Goalkeeper,right,"
+            "2025-12-31 00:00:00,St. Louis CITY SC,1500000\n"
+            "683840,,Pedri,Pedri,2025,2002-11-25 00:00:00,Central Midfield,right,"
+            "2030-06-30 00:00:00,FC Barcelona,120000000\n"
+            "999001,Alex,Silva,Alex Silva,2024,1999-03-10 00:00:00,Centre-Back,left,,"
+            "FC Porto,5000000\n"
+            "999002,Alex,Silva,Alex Silva,2024,1999-03-10 00:00:00,Right-Back,right,,"
+            "SL Benfica,8000000\n"
+            "999003,Zero,Value,Zero Value,2023,1995-01-01 00:00:00,,invalid,,"
+            "Unknown FC,0\n"
+        )
+        valuations_csv = (
+            "player_id,date,market_value_in_eur,current_club_name\n"
+            "28003,2022-11-01,50000000,Paris Saint-Germain\n"
+            "28003,2023-06-15,35000000,Paris Saint-Germain\n"
+            "28003,2024-03-20,30000000,Inter Miami CF\n"
+            "59027,2023-12-15,2000000,St. Louis CITY SC\n"
+            "683840,2024-12-27,100000000,FC Barcelona\n"
+            "999003,2023-10-01,0,Unknown FC\n"
+        )
+        self._write_gz(tm_dir / "players.csv.gz", players_csv)
+        self._write_gz(tm_dir / "player_valuations.csv.gz", valuations_csv)
+
+    def test_abbreviated_name_accent_folding_and_season_valuations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tm_dir = Path(tmp) / "_transfermarkt"
+            self._create_synthetic_tm_dir(tm_dir)
+            client = TransfermarktClient(data_dir=tm_dir, allow_download=False, offline=True)
+
+            # Abbreviated name "L. Messi" + exact DOB -> latest valuation inside [2022-07-01, 2023-06-30]
+            messi_2022 = client.lookup_player_season("L. Messi", "1987-06-24", "Paris Saint Germain", 2022)
+            self.assertEqual(messi_2022["preferred_foot_identity"], "left")
+            self.assertEqual(messi_2022["sub_position_identity"], "Right Winger")
+            self.assertEqual(messi_2022["market_value_eur_market"], 35000000)
+            self.assertEqual(messi_2022["contract_expiration_date_market"], "2025-12-31")
+
+            # Season 2025 (>= last_season=2025, no valuation in [2025-07-01, 2026-06-30], >18m after 2024-03-20)
+            # Falls back to players.csv.gz market_value_in_eur
+            messi_2025 = client.lookup_player_season("L. Messi", "1987-06-24", "Inter Miami", 2025)
+            self.assertEqual(messi_2025["market_value_eur_market"], 20000000)
+
+            # Accent-folded abbreviated name "R. Bürki" + 18-month prior valuation fallback for season 2024
+            # Window end is 2025-06-30; 18 months prior is 2023-12-30 -> 2023-12-15 is outside 18m -> None for 2024
+            burki_2023 = client.lookup_player_season("R. Bürki", "1990-11-14", "St. Louis City", 2023)
+            self.assertEqual(burki_2023["preferred_foot_identity"], "right")
+            self.assertEqual(burki_2023["sub_position_identity"], "Goalkeeper")
+            self.assertEqual(burki_2023["market_value_eur_market"], 2000000)
+
+            # Single-token nickname match "Pedri"
+            pedri_2024 = client.lookup_player_season("Pedri", "2002-11-25", "Barcelona", 2024)
+            self.assertEqual(pedri_2024["sub_position_identity"], "Central Midfield")
+            self.assertEqual(pedri_2024["market_value_eur_market"], 100000000)
+            self.assertEqual(pedri_2024["contract_expiration_date_market"], "2030-06-30")
+
+            # Same-DOB + same-name disambiguation via club overlap
+            benfica_silva = client.lookup_player_season("A. Silva", "1999-03-10", "Benfica", 2024)
+            self.assertEqual(benfica_silva["sub_position_identity"], "Right-Back")
+            self.assertEqual(benfica_silva["preferred_foot_identity"], "right")
+
+    def test_unmatched_zero_value_and_offline_missing_files_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tm_dir = Path(tmp) / "_transfermarkt"
+            self._create_synthetic_tm_dir(tm_dir)
+            client = TransfermarktClient(data_dir=tm_dir, allow_download=False, offline=True)
+
+            # Unmatched player returns safe defaults
+            missing = client.lookup_player_season("Nonexistent Player", "1991-02-02", "Some Club", 2024)
+            self.assertEqual(
+                missing,
+                {
+                    "preferred_foot_identity": "unknown",
+                    "sub_position_identity": None,
+                    "market_value_eur_market": None,
+                    "contract_expiration_date_market": None,
+                },
+            )
+
+            # Zero market value and invalid foot never produce 0 or invalid strings
+            zero_val = client.lookup_player_season("Zero Value", "1995-01-01", "Unknown FC", 2023)
+            self.assertEqual(zero_val["preferred_foot_identity"], "unknown")
+            self.assertIsNone(zero_val["sub_position_identity"])
+            self.assertIsNone(zero_val["market_value_eur_market"])
+            self.assertIsNone(zero_val["contract_expiration_date_market"])
+
+            # Offline client pointing to empty dir degrades gracefully
+            empty_client = TransfermarktClient(data_dir=Path(tmp) / "missing_tm", allow_download=False, offline=True)
+            res = empty_client.lookup_player_season("Pedri", "2002-11-25", "Barcelona", 2024)
+            self.assertEqual(res, empty_market_record())
 
 
 if __name__ == "__main__":

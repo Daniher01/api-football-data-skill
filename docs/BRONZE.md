@@ -1,6 +1,6 @@
 # Capa Bronze (`raw/`) — Almacenamiento Inmutable
 
-Especificación de la capa **Bronze** del data lake de fútbol. Esta capa conserva las respuestas JSON originales de **API-Football v3** tal como las entrega la API, junto con los metadatos de cosecha y el caché local de **ClubElo**, sin transformaciones destructivas ni agregaciones.
+Especificación de la capa **Bronze** del data lake de fútbol. Esta capa conserva las respuestas JSON originales de **API-Football v3** tal como las entrega la API, junto con los metadatos de cosecha, el dataset offline de **Transfermarkt** (`raw/_transfermarkt/`) y el caché local de **ClubElo**, sin transformaciones destructivas ni agregaciones.
 
 ---
 
@@ -10,6 +10,9 @@ El almacenamiento sigue una jerarquía determinista particionada por temporada, 
 
 ```text
 raw/
+├── _transfermarkt/
+│   ├── players.csv.gz                       # Perfil de jugadores Transfermarkt (CC0, corte julio 2026)
+│   └── player_valuations.csv.gz             # Histórico de valoraciones de mercado en EUR (CC0)
 └── season=<year>/
     ├── _no_records/
     │   └── <player_id>_stats.json
@@ -43,7 +46,19 @@ Cada bloque `season=<year>/league=<id>_<slug>/` y sus subcarpetas `club=<id>_<sl
 
 ---
 
-## 3. Caché local de ClubElo
+## 3. Enriquecimiento offline de Transfermarkt (`raw/_transfermarkt/`)
+
+El enriquecimiento de perfil y valor de mercado proviene del dataset público **Transfermarkt** (`dcaribou/transfermarkt-datasets`, licencia **CC0**, corte **julio 2026**) y se almacena directamente en Bronze sin consumir cuota de API-Football:
+
+- **Ruta en Bronze**: `raw/_transfermarkt/`
+- **Archivos**:
+  - `players.csv.gz`: perfil biográfico, sub-posición (`sub_position`), pie preferido (`foot`), fecha de expiración de contrato (`contract_expiration_date`) y valor de mercado más reciente (`market_value_in_eur`).
+  - `player_valuations.csv.gz`: serie histórica fechada de valoraciones de mercado en euros (`market_value_in_eur`) por jugador.
+- **Descarga automática y uso offline**: si los archivos no existen en disco, el cliente los descarga una sola vez de forma atómica (`.tmp` → `rename`) y todas las ejecuciones posteriores operan 100 % offline desde `raw/_transfermarkt/`.
+
+---
+
+## 4. Caché local de ClubElo
 
 El enriquecimiento de fuerza competitiva (**ClubElo**) no consume cuota de API-Football y mantiene su propio caché local en disco:
 
@@ -53,7 +68,7 @@ El enriquecimiento de fuerza competitiva (**ClubElo**) no consume cuota de API-F
 
 ---
 
-## 4. Regla de inmutabilidad: por qué Bronze nunca se sobrescribe destructivamente
+## 5. Regla de inmutabilidad: por qué Bronze nunca se sobrescribe destructivamente
 
 1. **Preservación de cuota de API**: cada request a API-Football v3 consume cuota diaria. Mantener los JSON intactos permite reconstruir Silver y Gold cuantas veces sea necesario en modo completamente offline (`0` requests adicionales).
 2. **Trazabilidad y auditoría**: ante cualquier discrepancia en una métrica agregada, siempre existe la fuente original exacta devuelta por el proveedor para verificar el cálculo.

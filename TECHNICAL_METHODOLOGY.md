@@ -74,3 +74,12 @@ Para interpretar si 10 goles son mucho o poco, hay que mirar en qué equipo jug�
 
 - **`is_current_season_identity`**: marca `True` únicamente en las filas de la temporada activa actual (`2026`, correspondiente a `2026-2027`) y `False` en las anteriores.
 - **`last_season_seen_identity`**: muestra en todas las filas del jugador cuál es el último año en el que aparece registrado en el dataset, lo que permite distinguir fácilmente quién sigue activo en la temporada actual de quién dejó de aparecer tras años anteriores.
+
+---
+
+## 9. Enriquecimiento offline de Transfermarkt (`sub_position`, `preferred_foot` y `_market`)
+
+- Los atributos de perfil (`sub_position_identity`, `preferred_foot_identity`) y de mercado (`market_value_eur_market`, `contract_expiration_date_market`) se enriquecen de forma completamente offline desde el dataset público **Transfermarkt** (`dcaribou/transfermarkt-datasets`, licencia CC0) almacenado en `raw/_transfermarkt/`.
+- El emparejamiento prioriza la **fecha de nacimiento exacta** junto con coincidencia de nombre normalizado (incluyendo iniciales abreviadas como `L. Messi` → `Lionel Messi`, apodos y desempate por club).
+- Para `market_value_eur_market` se toma la valoración más reciente dentro de la ventana de la temporada (`[season-07-01, (season+1)-06-30]`), con respaldo a la valoración previa más cercana hasta 18 meses antes del cierre de temporada.
+- **Valores por defecto seguros**: si no existe coincidencia o dato disponible, `preferred_foot_identity` toma el valor `"unknown"`, mientras que `sub_position_identity`, `market_value_eur_market` y `contract_expiration_date_market` quedan en `null` (nunca `0`).

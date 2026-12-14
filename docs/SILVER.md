@@ -1,8 +1,8 @@
 # Capa Silver (`silver/player_season_club.csv`) — Diccionario de Datos Factual
 
-Especificación del dataset consolidado de la **Capa Silver** a nivel **`jugador-club-temporada`** construido de forma determinista a partir de la capa Bronze (**API-Football v3**: `/players`, `/injuries`, `/teams/statistics` y **ClubElo**).
+Especificación del dataset consolidado de la **Capa Silver** a nivel **`jugador-club-temporada`** construido de forma determinista a partir de la capa Bronze (**API-Football v3**: `/players`, `/injuries`, `/teams/statistics`, **ClubElo** y **Transfermarkt**).
 
-La Capa Silver contiene **96 columnas puras y factuales**: almacena únicamente métricas observables, totales agregados, tasas por 90 minutos, porcentajes recalculados y contexto objetivo. No incluye transformaciones analíticas de modelado como métricas invertidas (`_inv_`) ni estandarizaciones (`Z-score`), las cuales pertenecen a la [Capa Gold](GOLD.md).
+La Capa Silver contiene **100 columnas puras y factuales**: almacena únicamente métricas observables, totales agregados, tasas por 90 minutos, porcentajes recalculados y contexto objetivo. No incluye transformaciones analíticas de modelado como métricas invertidas (`_inv_`) ni estandarizaciones (`Z-score`), las cuales pertenecen a la [Capa Gold](GOLD.md).
 
 ## Convenciones del esquema
 
@@ -15,6 +15,7 @@ La Capa Silver contiene **96 columnas puras y factuales**: almacena únicamente 
   - `_club_context` — Rendimiento colectivo y esquema táctico del club.
   - `_club_share` — Peso relativo del jugador sobre los totales del club.
   - `_elo` — Fuerza competitiva del club y la liga vía ClubElo (sin consumir cuota de API-Football).
+  - `_market` — Valor de mercado histórico en EUR y expiración de contrato vía Transfermarkt offline (CC0, sin consumir cuota de API-Football).
 - **Métricas por 90 minutos (`_p90_`)**: se calculan automáticamente sobre **todas** las métricas de volumen contable mediante `(valor / minutes_participation) * 90` siempre que `minutes_participation > 0` (si es `0`, queda `null`). No aplica a porcentajes, promedios ni campos de contexto.
 - **Competiciones incluidas**: solo competiciones oficiales de club (se excluyen amistosos y selecciones).
 - **Tasas y porcentajes (`_pct_`)**: se recalculan siempre desde los totales acumulados de la temporada (nunca promediando porcentajes entre competiciones).
@@ -33,6 +34,8 @@ La Capa Silver contiene **96 columnas puras y factuales**: almacena únicamente 
 | `age_identity` | Calculado (`season - año_nac`) | Edad del jugador al inicio de la temporada |
 | `nationality_identity` | API (`player.nationality`) | Nacionalidad |
 | `position_identity` | API (`games.position`) | Posición declarada (`Attacker`, `Midfielder`, `Defender`, `Goalkeeper`) |
+| `sub_position_identity` | Transfermarkt (`sub_position`) | Sub-posición específica del jugador (ej. `Centre-Forward`, `Central Midfield`; `null` si no hay coincidencia) |
+| `preferred_foot_identity` | Transfermarkt (`foot`) | Pie hábil declarado (`left`, `right`, `both`; `unknown` si no consta o no hay coincidencia) |
 | `season_identity` | API (`league.season`) | Año de inicio de temporada (ej. `2024` = 2024/25) |
 | `is_current_season_identity` | Calculado (`season == active_season`) | Indica si la fila corresponde a la temporada activa (`True`) o a una temporada cerrada (`False`) |
 | `last_season_seen_identity` | Calculado (`max(season)` por `player_id`) | Última temporada registrada para ese `player_id` en el dataset (incluyendo registros con 0 minutos) |
@@ -172,7 +175,18 @@ Fuente: **ClubElo** (enriquecimiento gratuito con caché local en disco y respal
 
 ---
 
-## 8. Métricas ideales no disponibles en API-Football v3
+## 8. Valor de Mercado y Contrato (`_market`)
+
+Fuente: **Transfermarkt** (`dcaribou/transfermarkt-datasets`, licencia CC0, almacenado offline en `raw/_transfermarkt/` sin consumir cuota de API-Football).
+
+| Columna | Origen | Qué significa |
+| --- | --- | --- |
+| `market_value_eur_market` | Transfermarkt (`player_valuations.csv.gz` / `players.csv.gz`) | Valor de mercado histórico en euros (EUR) más reciente dentro de la temporada (`[season-07-01, (season+1)-06-30]`), con respaldo hasta 18 meses previos; `null` si no existe valoración (nunca `0`) |
+| `contract_expiration_date_market` | Transfermarkt (`players.csv.gz`) | Fecha de finalización de contrato (`YYYY-MM-DD`); `null` si no consta |
+
+---
+
+## 9. Métricas ideales no disponibles en API-Football v3
 
 Documentadas para evitar falsas expectativas o alucinaciones de agentes:
 - **Calidad de ocasión y creación**: `xG`, `npxG`, `xA`, grandes ocasiones creadas.

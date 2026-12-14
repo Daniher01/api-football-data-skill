@@ -25,6 +25,7 @@ from scripts.aggregator import (
 )
 from scripts.clubelo import ClubEloClient
 from scripts.raw_store import DEFAULT_RAW_DIR
+from scripts.transfermarkt import TransfermarktClient
 
 
 DEFAULT_OUT_FILE = Path("data_lake") / "gold" / "player_season_club.csv"
@@ -42,6 +43,8 @@ class BuildSummary:
     seasons_covered: list[int]
     elo_matched_rows: int
     elo_match_rate_pct: float
+    tm_matched_rows: int
+    tm_match_rate_pct: float
     out_file: Path
     out_file_bytes: int
 
@@ -277,6 +280,9 @@ def build_gold_lake(
     active_season: int | None = None,
     skip_elo: bool = False,
     elo_cache_dir: Path | None = None,
+    skip_transfermarkt: bool = False,
+    transfermarkt_offline: bool = False,
+    transfermarkt_dir: Path | None = None,
 ) -> BuildSummary:
     """Consolidate Bronze raw JSONs into the single master Gold CSV atomically."""
     raw_dir = Path(raw_dir)
@@ -302,6 +308,16 @@ def build_gold_lake(
             elo_client = ClubEloClient(use_cache=True, offline=True)
     elo_lookup_cache: dict[tuple[int, int], dict[str, float | None]] = {}
 
+    tm_client: TransfermarktClient | None = None
+    if not skip_transfermarkt:
+        tm_client = TransfermarktClient(
+            data_dir=transfermarkt_dir,
+            raw_dir=raw_dir if transfermarkt_dir is None else None,
+            allow_download=not transfermarkt_offline,
+            offline=transfermarkt_offline,
+        )
+        tm_client.ensure_loaded()
+
     out_file.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = out_file.with_name(f".{out_file.name}.{os.getpid()}.tmp")
 
@@ -311,6 +327,7 @@ def build_gold_lake(
     in_current_season_players_set: set[int] = set()
     seasons_seen: set[int] = set()
     elo_matched_rows = 0
+    tm_matched_rows = 0
 
     try:
         with tmp_path.open("w", encoding="utf-8", newline="") as fh:
@@ -353,6 +370,19 @@ def build_gold_lake(
                             )
                         player_elo[pair] = elo_lookup_cache[pair]
 
+                # Build per-player Transfermarkt map keyed by (player_id, team_id, season)
+                player_market: dict[tuple[int, int, int], dict[str, Any]] = {}
+                if tm_client is not None:
+                    for row in player_comp_rows:
+                        record_key = (pid, row["team_id_identity"], row["season_identity"])
+                        if record_key not in player_market:
+                            player_market[record_key] = tm_client.lookup_player_season(
+                                player_name=row["player_name_identity"],
+                                birth_date=row["birth_date_identity"],
+                                team_name=row["team_name_identity"],
+                                season=row["season_identity"],
+                            )
+
                 season_rows = aggregate_by_season(
                     comp_rows=player_comp_rows,
                     injuries_by_season=player_injuries,
@@ -360,6 +390,7 @@ def build_gold_lake(
                     elo_by_key=player_elo or None,
                     current_season=resolved_active_season,
                     last_season_by_player=last_season_by_player,
+                    market_by_record=player_market or None,
                 )
 
                 for out_row in season_rows:
@@ -371,6 +402,13 @@ def build_gold_lake(
                     seasons_seen.add(out_row["season_identity"])
                     if out_row.get("team_elo_elo") is not None:
                         elo_matched_rows += 1
+                    if (
+                        out_row.get("market_value_eur_market") is not None
+                        or out_row.get("sub_position_identity") is not None
+                        or out_row.get("preferred_foot_identity") not in (None, "", "unknown")
+                        or out_row.get("contract_expiration_date_market") is not None
+                    ):
+                        tm_matched_rows += 1
                     if out_row.get("is_current_season_identity") is True:
                         in_current_season_rows += 1
                         in_current_season_players_set.add(pid)
@@ -385,6 +423,7 @@ def build_gold_lake(
 
     out_bytes = out_file.stat().st_size if out_file.is_file() else 0
     elo_rate = round((elo_matched_rows / total_rows) * 100.0, 2) if total_rows > 0 else 0.0
+    tm_rate = round((tm_matched_rows / total_rows) * 100.0, 2) if total_rows > 0 else 0.0
 
     return BuildSummary(
         total_rows=total_rows,
@@ -394,6 +433,8 @@ def build_gold_lake(
         seasons_covered=sorted(seasons_seen),
         elo_matched_rows=elo_matched_rows,
         elo_match_rate_pct=elo_rate,
+        tm_matched_rows=tm_matched_rows,
+        tm_match_rate_pct=tm_rate,
         out_file=out_file,
         out_file_bytes=out_bytes,
     )
@@ -413,14 +454,16 @@ def print_quality_report(summary: BuildSummary, active_season: int) -> None:
         f"In current season: {summary.in_current_season_players} players ({summary.in_current_season_rows} rows)\n"
         f"  - Seasons covered: {seasons_str}\n"
         f"  - ClubElo match rate: {summary.elo_match_rate_pct:.2f}% "
-        f"({summary.elo_matched_rows}/{summary.total_rows} rows)",
+        f"({summary.elo_matched_rows}/{summary.total_rows} rows)\n"
+        f"  - Transfermarkt match rate: {summary.tm_match_rate_pct:.2f}% "
+        f"({summary.tm_matched_rows}/{summary.total_rows} rows)",
         flush=True,
     )
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Offline Bronze -> Gold consolidator producing player_season_club.csv (96 columns).",
+        description="Offline Bronze -> Gold consolidator producing player_season_club.csv (100 columns).",
     )
     parser.add_argument(
         "--raw-dir",
@@ -451,6 +494,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip offline ClubElo enrichment.",
     )
+    parser.add_argument(
+        "--skip-transfermarkt",
+        action="store_true",
+        help="Skip offline Transfermarkt enrichment.",
+    )
+    parser.add_argument(
+        "--transfermarkt-offline",
+        action="store_true",
+        help="Do not download Transfermarkt datasets if missing locally.",
+    )
     return parser
 
 
@@ -465,6 +518,8 @@ def main(argv: list[str] | None = None) -> int:
         config_path=args.config,
         active_season=resolved_active,
         skip_elo=args.skip_elo,
+        skip_transfermarkt=args.skip_transfermarkt,
+        transfermarkt_offline=args.transfermarkt_offline,
     )
     print_quality_report(summary, active_season=resolved_active)
     return 0
