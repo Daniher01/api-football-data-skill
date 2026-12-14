@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any
 
 
-# Exact column schema matching docs/SILVER.md (100 columns)
+# Exact column schema matching docs/SILVER.md (102 columns)
 BY_SEASON_COLUMNS: list[str] = [
     # 1. Identity (_identity)
     "record_id_identity",
@@ -26,6 +26,8 @@ BY_SEASON_COLUMNS: list[str] = [
     "team_id_identity",
     "team_name_identity",
     "primary_league_identity",
+    "primary_league_id_identity",
+    "primary_league_country_identity",
     "competitions_count_identity",
     # 2. Participation (_participation)
     "appearances_participation",
@@ -743,6 +745,8 @@ def aggregate_by_season(
             "team_id_identity": team_id,
             "team_name_identity": primary["team_name_identity"],
             "primary_league_identity": primary["league_name_identity"],
+            "primary_league_id_identity": primary.get("league_id_identity"),
+            "primary_league_country_identity": primary.get("league_country_identity") or "",
             "competitions_count_identity": len(distinct_leagues),
             # 2. Participation
             "appearances_participation": appearances,

@@ -2,7 +2,7 @@
 
 Especificación del dataset consolidado de la **Capa Silver** a nivel **`jugador-club-temporada`** construido de forma determinista a partir de la capa Bronze (**API-Football v3**: `/players`, `/injuries`, `/teams/statistics`, **ClubElo** y **Transfermarkt**).
 
-La Capa Silver contiene **100 columnas puras y factuales**: almacena únicamente métricas observables, totales agregados, tasas por 90 minutos, porcentajes recalculados y contexto objetivo. No incluye transformaciones analíticas de modelado como métricas invertidas (`_inv_`) ni estandarizaciones (`Z-score`), las cuales pertenecen a la [Capa Gold](GOLD.md).
+La Capa Silver contiene **102 columnas puras y factuales**: almacena únicamente métricas observables, totales agregados, tasas por 90 minutos, porcentajes recalculados y contexto objetivo. No incluye transformaciones analíticas de modelado como métricas invertidas (`_inv_`) ni estandarizaciones (`Z-score`), las cuales pertenecen a la [Capa Gold](GOLD.md).
 
 ## Convenciones del esquema
 
@@ -42,6 +42,8 @@ La Capa Silver contiene **100 columnas puras y factuales**: almacena únicamente
 | `team_id_identity` | API (`team.id`) | ID único del club |
 | `team_name_identity` | API (`team.name`) | Nombre del club |
 | `primary_league_identity` | Calculado (liga con más minutos) | Competición principal disputada en esa temporada |
+| `primary_league_id_identity` | API (`league.id` de la liga principal) | ID único de la competición principal en API-Football (desambigua nombres repetidos como `Serie A` o `Premier League`) |
+| `primary_league_country_identity` | API (`league.country` de la liga principal) | País o ámbito geográfico de la competición principal (ej. `Spain`, `England`, `Egypt`, `Brazil`) |
 | `competitions_count_identity` | Calculado | Número de competiciones oficiales jugadas en ese club |
 
 ---

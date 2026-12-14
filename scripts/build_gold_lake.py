@@ -463,7 +463,7 @@ def print_quality_report(summary: BuildSummary, active_season: int) -> None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Offline Bronze -> Gold consolidator producing player_season_club.csv (100 columns).",
+        description="Offline Bronze -> Gold consolidator producing player_season_club.csv (102 columns).",
     )
     parser.add_argument(
         "--raw-dir",

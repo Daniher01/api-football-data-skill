@@ -1,4 +1,4 @@
-"""Unit tests for the 100-column Silver/Gold schema and offline build_gold_lake.py consolidator."""
+"""Unit tests for the 102-column Silver/Gold schema and offline build_gold_lake.py consolidator."""
 
 from __future__ import annotations
 
@@ -110,12 +110,12 @@ def _sample_team_stats(played: int, wins: int, gf: int, ga: int, formation: str 
 
 
 class TestGoldSchemaAndConfig(unittest.TestCase):
-    def test_exact_100_column_schema_matches_data_dictionary(self) -> None:
+    def test_exact_102_column_schema_matches_data_dictionary(self) -> None:
         text = SILVER_DICTIONARY_PATH.read_text(encoding="utf-8")
         dict_columns = re.findall(r"^\|\s*`([a-z0-9_]+)`\s*\|", text, flags=re.MULTILINE)
 
-        self.assertEqual(len(dict_columns), 100)
-        self.assertEqual(len(BY_SEASON_COLUMNS), 100)
+        self.assertEqual(len(dict_columns), 102)
+        self.assertEqual(len(BY_SEASON_COLUMNS), 102)
         self.assertEqual(BY_SEASON_COLUMNS, dict_columns)
 
         # Verify exact positions of identity & market columns and absence of activity_status_identity
@@ -127,6 +127,9 @@ class TestGoldSchemaAndConfig(unittest.TestCase):
         self.assertEqual(BY_SEASON_COLUMNS[idx_pos + 2], "preferred_foot_identity")
         idx_current = BY_SEASON_COLUMNS.index("is_current_season_identity")
         self.assertEqual(BY_SEASON_COLUMNS[idx_current + 1], "last_season_seen_identity")
+        idx_league = BY_SEASON_COLUMNS.index("primary_league_identity")
+        self.assertEqual(BY_SEASON_COLUMNS[idx_league + 1], "primary_league_id_identity")
+        self.assertEqual(BY_SEASON_COLUMNS[idx_league + 2], "primary_league_country_identity")
         self.assertEqual(BY_SEASON_COLUMNS[-2], "market_value_eur_market")
         self.assertEqual(BY_SEASON_COLUMNS[-1], "contract_expiration_date_market")
         self.assertNotIn("activity_status_identity", BY_SEASON_COLUMNS)
@@ -136,7 +139,7 @@ class TestGoldSchemaAndConfig(unittest.TestCase):
         self.assertEqual(cfg["active_season"], 2026)
         self.assertEqual(cfg["active_season_label"], "2026-2027")
         self.assertEqual(cfg["default_last_n_seasons"], 6)
-        self.assertEqual(len(cfg["competitions"]), 62)
+        self.assertEqual(len(cfg["competitions"]), 68)
 
 
 class TestBuildGoldLake(unittest.TestCase):
@@ -429,6 +432,8 @@ class TestBuildGoldLake(unittest.TestCase):
             self.assertEqual(r_2026["last_season_seen_identity"], "2026")
             self.assertNotIn("activity_status_identity", r_2026)
             self.assertEqual(r_2026["primary_league_identity"], "La Liga")
+            self.assertEqual(r_2026["primary_league_id_identity"], "140")
+            self.assertEqual(r_2026["primary_league_country_identity"], "Spain")
             self.assertEqual(r_2026["competitions_count_identity"], "2")
             # Appearances = 20 (Liga) + 10 (UCL) = 30 (NOT 50 from duplicate stats.json!)
             self.assertEqual(r_2026["appearances_participation"], "30")

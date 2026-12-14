@@ -73,6 +73,14 @@
     { "id": 188, "name": "A-League", "country": "Australia", "type": "League", "tier": "asia" },
     { "id": 305, "name": "Stars League", "country": "Qatar", "type": "League", "tier": "asia" },
     { "id": 301, "name": "Pro League", "country": "United-Arab-Emirates", "type": "League", "tier": "asia" },
-    { "id": 169, "name": "Super League", "country": "China", "type": "League", "tier": "asia" }
+    { "id": 169, "name": "Super League", "country": "China", "type": "League", "tier": "asia" },
+
+    { "id": 200, "name": "Botola Pro", "country": "Morocco", "type": "League", "tier": "africa" },
+    { "id": 233, "name": "Premier League", "country": "Egypt", "type": "League", "tier": "africa" },
+    { "id": 288, "name": "Premier Soccer League", "country": "South-Africa", "type": "League", "tier": "africa" },
+
+    { "id": 89, "name": "Eerste Divisie", "country": "Netherlands", "type": "League", "tier": "europe_bridge_second" },
+    { "id": 95, "name": "Segunda Liga", "country": "Portugal", "type": "League", "tier": "europe_bridge_second" },
+    { "id": 41, "name": "League One", "country": "England", "type": "League", "tier": "europe_bridge_second" }
   ]
 }

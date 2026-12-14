@@ -223,6 +223,8 @@ class TestAggregatorMath(unittest.TestCase):
         # Identity
         self.assertEqual(row["age_identity"], 24)
         self.assertEqual(row["primary_league_identity"], "La Liga")
+        self.assertEqual(row["primary_league_id_identity"], 140)
+        self.assertEqual(row["primary_league_country_identity"], "Spain")
         self.assertEqual(row["competitions_count_identity"], 2)
 
         # Participation & weighted rating: (7.50*1800 + 8.10*900) / 2700 = 7.700
