@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import gzip
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from scripts.build_similarity_top10 import (
     GOALKEEPER_FEATURES,
     OUTFIELD_FEATURES,
     OUTPUT_COLUMNS,
+    _explain_pair,
     build_similarity_top10,
     strip_domain_suffix,
 )
@@ -133,6 +135,20 @@ def _write_csv(path: Path, rows: list[dict[str, object]], *, gzipped: bool = Fal
 def _read_similarity_rows(path: Path) -> list[dict[str, str]]:
     with path.open("r", encoding="utf-8", newline="") as f:
         return list(csv.DictReader(f))
+
+
+def _assert_all_rows_disjoint_metrics(
+    test_case: unittest.TestCase, rows: list[dict[str, str]]
+) -> None:
+    """Assert that every generated similarity row has strictly disjoint closest and diff metrics."""
+    for row in rows:
+        closest = {m for m in row["top_3_closest_metrics"].split(";") if m}
+        diff = {m for m in row["top_2_diff_metrics"].split(";") if m}
+        test_case.assertTrue(
+            closest.isdisjoint(diff),
+            f"Overlapping closest/diff metrics in row {row['target_record_id']} -> "
+            f"{row['similar_record_id']}: closest={closest}, diff={diff}",
+        )
 
 
 class TestSimilarityTop10(unittest.TestCase):
@@ -262,6 +278,7 @@ class TestSimilarityTop10(unittest.TestCase):
 
             out_rows = _read_similarity_rows(out_path)
             self.assertEqual(tuple(out_rows[0].keys()), OUTPUT_COLUMNS)
+            _assert_all_rows_disjoint_metrics(self, out_rows)
 
             # Hybrid FB (Defender) must match Deep Playmaker (Midfielder) at rank 1 in current scope
             fb_curr = [
@@ -612,6 +629,7 @@ class TestSimilarityTop10(unittest.TestCase):
                 )
                 self.assertEqual(summary.active_season, 2026)
                 out_rows = _read_similarity_rows(out_path)
+                _assert_all_rows_disjoint_metrics(self, out_rows)
 
                 # Global invariant: NO historical row may ever reference season == active_season (2026)
                 all_hist = [r for r in out_rows if r["scope"] == "historical"]
@@ -714,11 +732,66 @@ class TestSimilarityTop10(unittest.TestCase):
                 "similarity_pct",
                 "league_elo_gap",
             )
-            r1 = [{k: row[k] for k in key_cols} for row in _read_similarity_rows(out_stdlib)]
-            r2 = [{k: row[k] for k in key_cols} for row in _read_similarity_rows(out_numpy)]
+            raw_stdlib = _read_similarity_rows(out_stdlib)
+            raw_numpy = _read_similarity_rows(out_numpy)
+            _assert_all_rows_disjoint_metrics(self, raw_stdlib)
+            _assert_all_rows_disjoint_metrics(self, raw_numpy)
+            r1 = [{k: row[k] for k in key_cols} for row in raw_stdlib]
+            r2 = [{k: row[k] for k in key_cols} for row in raw_numpy]
             self.assertTrue(any(row["scope"] == "historical" for row in r1))
             self.assertTrue(any(row["scope"] == "current" for row in r1))
             self.assertEqual(r1, r2)
+
+    def test_explain_pair_gap_penalized_and_strictly_disjoint(self) -> None:
+        short_names = (
+            "goals_p90",
+            "assists_p90",
+            "passes_key_p90",
+            "shots_total_p90",
+            "tackles_total_p90",
+            "interceptions_p90",
+        )
+
+        # Case 1: Both players are high on goals_p90 (z=3.5 vs z=1.8, large gap=1.7),
+        # while tightly aligned on assists_p90, passes_key_p90, and shots_total_p90.
+        z_t = [3.5, 2.0, 1.9, 1.8, 0.2, -0.5]
+        z_c = [1.8, 1.95, 1.85, 1.75, -0.3, 0.1]
+        norm_t = math.sqrt(sum(v * v for v in z_t))
+        norm_c = math.sqrt(sum(v * v for v in z_c))
+        u_t = [v / norm_t for v in z_t]
+        u_c = [v / norm_c for v in z_c]
+
+        closest_str, diff_str = _explain_pair(z_t, u_t, z_c, u_c, short_names)
+        closest_list = closest_str.split(";")
+        diff_list = diff_str.split(";")
+
+        self.assertEqual(len(closest_list), 3)
+        self.assertEqual(len(diff_list), 2)
+        self.assertTrue(set(closest_list).isdisjoint(set(diff_list)))
+        # Gap-penalized alignment keeps tightly aligned features in closest and pushes
+        # the large-gap shared-high metric (goals_p90) into diff only.
+        self.assertNotIn("goals_p90", closest_list)
+        self.assertIn("goals_p90", diff_list)
+
+        # Case 2: Even when only 3 features have positive alignment (forcing goals_p90
+        # with z=3.5 vs z=1.8 into closest), strict exclusion guarantees it NEVER
+        # appears in both lists.
+        z_t2 = [3.5, 0.6, 0.5, -0.4, 0.3, -0.2]
+        z_c2 = [1.8, 0.55, 0.45, 0.5, -0.4, 0.3]
+        norm_t2 = math.sqrt(sum(v * v for v in z_t2))
+        norm_c2 = math.sqrt(sum(v * v for v in z_c2))
+        u_t2 = [v / norm_t2 for v in z_t2]
+        u_c2 = [v / norm_c2 for v in z_c2]
+
+        closest_str2, diff_str2 = _explain_pair(z_t2, u_t2, z_c2, u_c2, short_names)
+        closest_set2 = set(closest_str2.split(";"))
+        diff_set2 = set(diff_str2.split(";"))
+
+        self.assertEqual(len(closest_set2), 3)
+        self.assertEqual(len(diff_set2), 2)
+        self.assertTrue(closest_set2.isdisjoint(diff_set2))
+        self.assertIn("goals_p90", closest_set2)
+        self.assertNotIn("goals_p90", diff_set2)
 
 
 if __name__ == "__main__":

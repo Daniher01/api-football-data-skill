@@ -477,23 +477,30 @@ def _explain_pair(
     u_cand: Any,
     short_names: tuple[str, ...],
 ) -> tuple[str, str]:
-    """Compute top_3_closest_metrics (u_i * v_i > 0) and top_2_diff_metrics (|z_t - z_c|)."""
+    """Compute gap-penalized top_3_closest_metrics and strictly disjoint top_2_diff_metrics."""
     n_feats = len(short_names)
     pos_contribs: list[tuple[float, int]] = []
     diffs: list[tuple[float, int]] = []
 
     for j in range(n_feats):
+        z_t = float(z_target[j])
+        z_c = float(z_cand[j])
+        diff = abs(z_t - z_c)
         contrib = float(u_target[j]) * float(u_cand[j])
         if contrib > 0.0:
-            pos_contribs.append((-contrib, j))
-        diff = abs(float(z_target[j]) - float(z_cand[j]))
+            score = contrib / (1.0 + diff)
+            pos_contribs.append((-score, j))
         diffs.append((-diff, j))
 
     pos_contribs.sort()
-    diffs.sort()
+    closest_indices = [j for _, j in pos_contribs[:3]]
+    closest_set = set(closest_indices)
 
-    closest = ";".join(short_names[j] for _, j in pos_contribs[:3])
-    diff_str = ";".join(short_names[j] for _, j in diffs[:2])
+    diffs.sort()
+    diff_indices = [j for _, j in diffs if j not in closest_set][:2]
+
+    closest = ";".join(short_names[j] for j in closest_indices)
+    diff_str = ";".join(short_names[j] for j in diff_indices)
     return closest, diff_str
 
 
