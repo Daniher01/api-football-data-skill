@@ -225,9 +225,9 @@ class TestBuildGoldLayerPipeline(unittest.TestCase):
             self.assertEqual(unq["penalties_missed_inv_offensive"], "0.0")
             self.assertEqual(unq["goals_conceded_p90_inv_defensive"], "")
             self.assertEqual(unq["goals_p90_offensive_z_league"], "")
-            self.assertEqual(unq["goals_p90_offensive_pct_league"], "")
+            self.assertEqual(unq["goals_p90_offensive_pctl_league"], "")
             self.assertEqual(unq["goals_p90_offensive_z_global"], "")
-            self.assertEqual(unq["goals_p90_offensive_pct_global"], "")
+            self.assertEqual(unq["goals_p90_offensive_pctl_global"], "")
 
             unq_none = by_id["unq_none"]
             self.assertEqual(unq_none["is_qualified_sample_gold"], "False")
@@ -237,9 +237,9 @@ class TestBuildGoldLayerPipeline(unittest.TestCase):
             q0 = by_id["q_0"]
             self.assertEqual(q0["is_qualified_sample_gold"], "True")
             self.assertNotEqual(q0["goals_p90_offensive_z_league"], "")
-            self.assertNotEqual(q0["goals_p90_offensive_pct_league"], "")
+            self.assertNotEqual(q0["goals_p90_offensive_pctl_league"], "")
             self.assertNotEqual(q0["goals_p90_offensive_z_global"], "")
-            self.assertNotEqual(q0["goals_p90_offensive_pct_global"], "")
+            self.assertNotEqual(q0["goals_p90_offensive_pctl_global"], "")
 
     def test_small_league_cohort_leaves_league_empty_but_computes_global(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -290,9 +290,9 @@ class TestBuildGoldLayerPipeline(unittest.TestCase):
             self.assertEqual(la0["league_cohort_size_gold"], "5")
             self.assertEqual(la0["global_cohort_size_gold"], "17")
             self.assertEqual(la0["goals_p90_offensive_z_league"], "")
-            self.assertEqual(la0["goals_p90_offensive_pct_league"], "")
+            self.assertEqual(la0["goals_p90_offensive_pctl_league"], "")
             self.assertNotEqual(la0["goals_p90_offensive_z_global"], "")
-            self.assertNotEqual(la0["goals_p90_offensive_pct_global"], "")
+            self.assertNotEqual(la0["goals_p90_offensive_pctl_global"], "")
 
     def test_null_values_ignored_and_not_zero_filled(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -335,19 +335,19 @@ class TestBuildGoldLayerPipeline(unittest.TestCase):
             # For goals_p90 (15 non-null values: 1..15, mean=8.0):
             # p_7 has value 8.0 -> exact Z=0.0, pct=50.0 (proves the 5 NULLs were NOT zero-filled!)
             self.assertEqual(by_id["p_7"]["goals_p90_offensive_z_league"], "0.0")
-            self.assertEqual(by_id["p_7"]["goals_p90_offensive_pct_league"], "50.0")
+            self.assertEqual(by_id["p_7"]["goals_p90_offensive_pctl_league"], "50.0")
 
             # NULL player stays NULL in output
             self.assertEqual(by_id["p_15"]["goals_p90_offensive_z_league"], "")
-            self.assertEqual(by_id["p_15"]["goals_p90_offensive_pct_league"], "")
+            self.assertEqual(by_id["p_15"]["goals_p90_offensive_pctl_league"], "")
             self.assertEqual(by_id["p_15"]["goals_p90_offensive_z_global"], "")
-            self.assertEqual(by_id["p_15"]["goals_p90_offensive_pct_global"], "")
+            self.assertEqual(by_id["p_15"]["goals_p90_offensive_pctl_global"], "")
 
             # saves_p90 had only 14 non-null values (< 15), so even non-null rows get empty Z/pct
             self.assertEqual(by_id["p_0"]["saves_p90_defensive_z_league"], "")
-            self.assertEqual(by_id["p_0"]["saves_p90_defensive_pct_league"], "")
+            self.assertEqual(by_id["p_0"]["saves_p90_defensive_pctl_league"], "")
             self.assertEqual(by_id["p_0"]["saves_p90_defensive_z_global"], "")
-            self.assertEqual(by_id["p_0"]["saves_p90_defensive_pct_global"], "")
+            self.assertEqual(by_id["p_0"]["saves_p90_defensive_pctl_global"], "")
 
     def test_gzip_input_and_gzip_output_via_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

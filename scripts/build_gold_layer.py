@@ -6,7 +6,7 @@ Reads a Silver player-season-club CSV (plain .csv or .csv.gz) and produces the
   - All 102 Silver columns preserved verbatim
   - 3 cohort control columns (qualification flag + league/global cohort sizes)
   - 5 inverted negative-polarity columns (_inv_)
-  - 108 dual standardization columns (27 metrics x {z_league, pct_league, z_global, pct_global})
+  - 108 dual standardization columns (27 metrics x {z_league, pctl_league, z_global, pctl_global})
 """
 
 from __future__ import annotations
@@ -201,9 +201,9 @@ def build_gold_columns(silver_header: list[str]) -> list[str]:
         z_pct_cols.extend(
             (
                 f"{metric}_z_league",
-                f"{metric}_pct_league",
+                f"{metric}_pctl_league",
                 f"{metric}_z_global",
-                f"{metric}_pct_global",
+                f"{metric}_pctl_global",
             )
         )
     return list(silver_header) + list(COHORT_CONTROL_COLUMNS) + inv_cols + z_pct_cols

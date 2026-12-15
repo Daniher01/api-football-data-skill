@@ -13,7 +13,7 @@ Mientras que la Capa Silver preserva exclusivamente hechos y métricas observabl
 | Columnas Silver base | 102 | Todas las columnas de `silver/player_season_club.csv` preservadas en su orden original |
 | Control de cohorte (`_gold`) | 3 | Bandera de elegibilidad de muestra y tamaños de cohorte por liga y global |
 | Métricas invertidas (`_inv_`) | 5 | Negación de métricas con polaridad negativa (más alto = mejor) |
-| Doble estandarización (`_z_*`, `_pct_*`) | 108 | 27 métricas clave × 4 columnas (`z_league`, `pct_league`, `z_global`, `pct_global`) |
+| Doble estandarización (`_z_*`, `_pctl_*`) | 108 | 27 métricas clave × 4 columnas (`z_league`, `pctl_league`, `z_global`, `pctl_global`) |
 | **Total** | **218** | Esquema completo de `gold/player_season_club_gold.csv.gz` |
 
 ---
@@ -68,9 +68,9 @@ Como `-0.5 > -2.5`, menos faltas cometidas equivale a un número más alto (mejo
 Sobre las **27 métricas clave** se calculan cuatro columnas por métrica `m`:
 
 - `{m}_z_league`: Z-score poblacional dentro de `(season_identity, primary_league_id_identity, position_identity)`
-- `{m}_pct_league`: percentil empírico de punto medio (`0.0`–`100.0`) dentro de la cohorte de liga
+- `{m}_pctl_league`: percentil empírico de punto medio (`0.0`–`100.0`) dentro de la cohorte de liga
 - `{m}_z_global`: Z-score poblacional dentro de `(season_identity, position_identity)`
-- `{m}_pct_global`: percentil empírico de punto medio (`0.0`–`100.0`) dentro de la cohorte global
+- `{m}_pctl_global`: percentil empírico de punto medio (`0.0`–`100.0`) dentro de la cohorte global
 
 ### Reglas estadísticas estrictas
 
@@ -119,7 +119,7 @@ Sobre las **27 métricas clave** se calculan cuatro columnas por métrica `m`:
 
 ## 4. Clasificación por niveles (`tier`) en tiempo de consulta / MCP
 
-La etiqueta categórica `tier` **no se materializa** en el CSV de la Capa Gold para evitar redundancia de almacenamiento y mantener la tabla compacta. Se deriva de forma determinista en tiempo de consulta (capa SQL / MCP) a partir de cualquiera de las columnas de percentil (`_pct_league` o `_pct_global`):
+La etiqueta categórica `tier` **no se materializa** en el CSV de la Capa Gold para evitar redundancia de almacenamiento y mantener la tabla compacta. Se deriva de forma determinista en tiempo de consulta (capa SQL / MCP) a partir de cualquiera de las columnas de percentil (`_pctl_league` o `_pctl_global`):
 
 | `tier` | Rango de percentil (`pct`) |
 | --- | --- |
