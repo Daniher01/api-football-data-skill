@@ -22,6 +22,7 @@ raw/
         │   ├── page_001.json                # Respuestas paginadas de /players por liga-temporada
         │   └── page_002.json
         ├── injuries.json                    # Respuestas de /injuries por bloque liga-temporada
+        ├── standings.json                   # Respuestas de /standings por bloque liga-temporada
         ├── manifest.json                    # Metadatos y estado de control del bloque (o _harvest_complete.json)
         └── club=<id>_<slug>/
             ├── team_statistics.json         # Respuesta de /teams/statistics del club en esa liga y temporada
@@ -41,6 +42,7 @@ Cada bloque `season=<year>/league=<id>_<slug>/` y sus subcarpetas `club=<id>_<sl
 | --- | --- | --- |
 | `players.json` / `players_pages/page_*.json` / `players/<id>_<slug>/stats.json` | `/players` | Payloads crudos con estadísticas individuales de jugadores por competición y club. |
 | `injuries.json` | `/injuries` | Registros crudos de ausencias médicas y sanciones por partido. |
+| `standings.json` | `/standings` | Clasificación oficial de la liga o grupos por temporada (posición, puntos, diferencia de goles y partidos disputados). Cosechado mediante `scripts/fetch_standings_harvest.py`. |
 | `team_statistics.json` | `/teams/statistics` | Estadísticas colectivas del club en su liga (formaciones, partidos, victorias, goles, porterías a cero y tarjetas). |
 | `manifest.json` / `_harvest_complete.json` | Orquestador de cosecha | Metadatos de control del bloque (estado de descarga, páginas obtenidas y trazabilidad de ejecución). |
 

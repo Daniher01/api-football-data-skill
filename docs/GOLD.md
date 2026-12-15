@@ -209,3 +209,27 @@ uv run --with numpy python3 scripts/build_similarity_top10.py \
   --min-feature-coverage 0.5 \
   --gzip
 ```
+
+---
+
+## 7. Perfil de Estilo de Club (`gold/club_season_style_gold.csv.gz`)
+
+Generada de forma offline mediante `scripts/build_club_style.py`, esta tabla analítica extiende las **30 columnas factuales** de `silver/club_season_style.csv` hasta **47 columnas** para describir el estilo de juego de cada club por temporada:
+
+- **16 columnas de percentil empírico de punto medio (`0.0`–`100.0`)**: pares `_pctl_league` (calculado solo cuando `league_clubs_count >= 8` y existen al menos 8 valores no nulos en la liga-temporada) y `_pctl_global` (sobre todos los clubes de la temporada) para 8 métricas:
+  1. `passes_pg`
+  2. `key_passes_pg`
+  3. `shots_pg`
+  4. `dribbles_success_pg`
+  5. `defensive_actions_pg`
+  6. `fouls_committed_pg`
+  7. `goals_for_pg`
+  8. `goals_against_inv_pg` (polaridad invertida sobre `goals_against_pg`: menos goles encajados equivale a un percentil más alto)
+- **1 columna de etiquetas deterministas (`style_tags`)**: hasta 4 etiquetas separadas por `; ` inferidas a partir de los percentiles `vs. Liga`:
+  - `passes_pg_pctl_league >= 75` → `Dominio asociativo`
+  - `passes_pg_pctl_league <= 25` → `Juego directo`
+  - `shots_pg_pctl_league >= 75` → `Alto volumen ofensivo`
+  - `dribbles_success_pg_pctl_league >= 75` → `Desequilibrio 1v1`
+  - `goals_against_inv_pg_pctl_league >= 75` → `Solidez defensiva`
+  - `defensive_actions_pg_pctl_league >= 75` → `Alta presión defensiva`
+  - `fouls_committed_pg_pctl_league >= 75` → `Juego físico`

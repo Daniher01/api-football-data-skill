@@ -194,3 +194,18 @@ Documentadas para evitar falsas expectativas o alucinaciones de agentes:
 - **Calidad de ocasión y creación**: `xG`, `npxG`, `xA`, grandes ocasiones creadas.
 - **Progresión y posesión**: `xT`, pases/conducciones progresivas, posesión media del club *(necesaria para PAdj)*.
 - **Táctica y espacial**: `PPDA`, altura de bloque, mapas de calor `(x, y)`.
+
+---
+
+## 10. Dataset Silver de Estilo de Club (`silver/club_season_style.csv.gz`)
+
+Generado de forma offline mediante `scripts/build_club_style.py` combinando Bronze (`standings.json` y `team_statistics.json`) con la agregación por `(team_id, primary_league_id, season)` de `silver/player_season_club.csv`.
+
+Contiene **30 columnas puramente factuales**:
+- **Identidad y contexto de tabla**: `club_season_id`, `team_id`, `team_name`, `league_id`, `league_name`, `league_country`, `season`, `primary_formation`, `matches_played`, `league_clubs_count`, `league_rank`, `points`, `points_pg`, `goal_diff`, `table_tier` (`title_contender`, `upper_half`, `lower_half`, `relegation_zone`).
+- **Rendimiento colectivo y Elo**: `win_rate_pct`, `goals_for_pg`, `goals_against_pg`, `clean_sheet_pct`, `failed_to_score_pct`, `team_elo`, `league_avg_elo`, `team_vs_league_elo_diff`.
+- **Volumen colectivo por partido**: `passes_pg`, `key_passes_pg`, `shots_pg`, `dribbles_success_pg`, `defensive_actions_pg`, `fouls_committed_pg`, `cards_pg`.
+
+### Regla estricta de nulos en ligas sin cobertura de eventos
+
+Si un club presenta `SUM(passes_total_offensive) == 0`, `passes_pg` se almacena como `null` (nunca `0.0`). Del mismo modo, `key_passes_pg`, `shots_pg`, `dribbles_success_pg`, `defensive_actions_pg` y `fouls_committed_pg` se mantienen en `null` cuando la suma del club es `0` y la liga no cuenta con cobertura de eventos en esa temporada.

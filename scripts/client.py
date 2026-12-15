@@ -392,3 +392,10 @@ class ApiFootballClient:
             "/injuries",
             {"league": league_id, "season": season},
         )
+
+    def get_standings(self, league_id: int, season: int) -> dict[str, Any]:
+        """Fetch raw /standings?league=<league_id>&season=<season> payload."""
+        return self.get(
+            "/standings",
+            {"league": league_id, "season": season},
+        )
