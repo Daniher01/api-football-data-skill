@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from scripts import build_coach_silver, fetch_fixtures_harvest
+from scripts import build_coach_silver, fetch_coaches_master, fetch_fixtures_harvest
 from scripts.client import (
     ApiFootballClient,
     CircuitBreakerOpenError,
@@ -734,6 +734,450 @@ class TestCoachSilverBuilder(unittest.TestCase):
             self.assertEqual(city["team_elo_elo"], "2000.0")
             self.assertEqual(city["league_avg_elo_elo"], "1950.0")
             self.assertEqual(city["team_vs_league_elo_diff_elo"], "50.0")
+
+
+def _write_coach_silver_csv(path: Path, rows: list[dict[str, object]]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = [
+        "coach_id_identity",
+        "coach_name_identity",
+        "coach_photo_identity",
+        "team_id_identity",
+        "team_name_identity",
+        "season_identity",
+    ]
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        for r in rows:
+            writer.writerow(r)
+    return path
+
+
+class TestCoachesMasterHarvesterAndBuilder(unittest.TestCase):
+    def test_height_and_weight_parsing(self) -> None:
+        self.assertEqual(fetch_coaches_master.parse_height_cm("180 cm"), 180)
+        self.assertEqual(fetch_coaches_master.parse_height_cm("182cm"), 182)
+        self.assertEqual(fetch_coaches_master.parse_height_cm("1.82 m"), 182)
+        self.assertEqual(fetch_coaches_master.parse_height_cm("1,79 m"), 179)
+        self.assertEqual(fetch_coaches_master.parse_height_cm("178"), 178)
+        self.assertEqual(fetch_coaches_master.parse_height_cm(185), 185)
+        self.assertEqual(fetch_coaches_master.parse_height_cm(1.75), 175)
+        self.assertIsNone(fetch_coaches_master.parse_height_cm(None))
+        self.assertIsNone(fetch_coaches_master.parse_height_cm(""))
+        self.assertIsNone(fetch_coaches_master.parse_height_cm("N/A"))
+        self.assertIsNone(fetch_coaches_master.parse_height_cm(0))
+        self.assertIsNone(fetch_coaches_master.parse_height_cm(False))
+
+        self.assertEqual(fetch_coaches_master.parse_weight_kg("75 kg"), 75)
+        self.assertEqual(fetch_coaches_master.parse_weight_kg("75.6 kg"), 76)
+        self.assertEqual(fetch_coaches_master.parse_weight_kg("80kg"), 80)
+        self.assertEqual(fetch_coaches_master.parse_weight_kg(72), 72)
+        self.assertIsNone(fetch_coaches_master.parse_weight_kg(None))
+        self.assertIsNone(fetch_coaches_master.parse_weight_kg(""))
+        self.assertIsNone(fetch_coaches_master.parse_weight_kg("unknown"))
+        self.assertIsNone(fetch_coaches_master.parse_weight_kg(0))
+        self.assertIsNone(fetch_coaches_master.parse_weight_kg(True))
+
+    def test_harvester_caching_resume_circuit_breaker_and_fetch_missing_by_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            silver_csv = _write_coach_silver_csv(
+                tmp_path / "silver" / "coach_season_club.csv",
+                [
+                    {
+                        "coach_id_identity": 4,
+                        "coach_name_identity": "Pep Guardiola",
+                        "coach_photo_identity": "https://img/4.png",
+                        "team_id_identity": 50,
+                        "team_name_identity": "Manchester City",
+                        "season_identity": 2024,
+                    },
+                    {
+                        "coach_id_identity": 19,
+                        "coach_name_identity": "Mikel Arteta",
+                        "coach_photo_identity": "https://img/19.png",
+                        "team_id_identity": 42,
+                        "team_name_identity": "Arsenal",
+                        "season_identity": 2024,
+                    },
+                    {
+                        "coach_id_identity": 777,
+                        "coach_name_identity": "Caretaker Boss",
+                        "coach_photo_identity": "https://img/777.png",
+                        "team_id_identity": 42,
+                        "team_name_identity": "Arsenal",
+                        "season_identity": 2023,
+                    },
+                ],
+            )
+            raw_dir = tmp_path / "raw_coaches"
+            out_csv = tmp_path / "silver" / "coaches_master.csv"
+
+            # Run 1: team 42 succeeds, team 50 hits circuit breaker -> clean exit 0
+            calls_run1: list[tuple[str, dict]] = []
+
+            def fake_get_run1(self_client: ApiFootballClient, endpoint: str, params: dict | None = None) -> dict:
+                self_client.state.requests_made += 1
+                params = params or {}
+                calls_run1.append((endpoint, dict(params)))
+                if params.get("team") == 42:
+                    return {
+                        "get": "coachs",
+                        "parameters": {"team": "42"},
+                        "errors": [],
+                        "results": 1,
+                        "response": [
+                            {
+                                "id": 19,
+                                "name": "Mikel Arteta",
+                                "firstname": "Mikel",
+                                "lastname": "Arteta Amatriain",
+                                "age": 43,
+                                "birth": {"date": "1982-03-26", "place": "San Sebastián", "country": "Spain"},
+                                "nationality": "Spain",
+                                "height": "175 cm",
+                                "weight": "69 kg",
+                                "photo": "https://api/19.png",
+                                "team": {"id": 42, "name": "Arsenal"},
+                                "career": [
+                                    {"team": {"id": 42, "name": "Arsenal"}, "start": "2019-12-20", "end": None}
+                                ],
+                            }
+                        ],
+                    }
+                raise CircuitBreakerOpenError("Daily quota safety margin reached.")
+
+            with (
+                mock.patch.object(ApiFootballClient, "get", autospec=True, side_effect=fake_get_run1),
+                mock.patch.object(fetch_coaches_master, "load_api_key", return_value="test-key"),
+            ):
+                rc1 = fetch_coaches_master.main(
+                    [
+                        "--coach-silver-csv",
+                        str(silver_csv),
+                        "--raw-coaches-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--delay",
+                        "0",
+                    ]
+                )
+                self.assertEqual(rc1, 0)
+                self.assertEqual(calls_run1, [("/coachs", {"team": 42}), ("/coachs", {"team": 50})])
+                self.assertTrue((raw_dir / "team_42.json").is_file())
+                self.assertFalse((raw_dir / "team_50.json").exists())
+
+            # Run 2: resumes team 50 only (skips cached team_42.json), then fetches missing coach 777 by id
+            calls_run2: list[tuple[str, dict]] = []
+
+            def fake_get_run2(self_client: ApiFootballClient, endpoint: str, params: dict | None = None) -> dict:
+                self_client.state.requests_made += 1
+                params = params or {}
+                calls_run2.append((endpoint, dict(params)))
+                if params.get("team") == 50:
+                    return {
+                        "get": "coachs",
+                        "parameters": {"team": "50"},
+                        "errors": [],
+                        "results": 1,
+                        "response": [
+                            {
+                                "id": 4,
+                                "name": "Pep Guardiola",
+                                "firstname": "Josep",
+                                "lastname": "Guardiola i Sala",
+                                "age": 54,
+                                "birth": {"date": "1971-01-18", "place": "Santpedor", "country": "Spain"},
+                                "nationality": "Spain",
+                                "height": "180 cm",
+                                "weight": "75 kg",
+                                "photo": "https://api/4.png",
+                                "team": {"id": 50, "name": "Manchester City"},
+                                "career": [
+                                    {"team": {"id": 50, "name": "Manchester City"}, "start": "2016-07-01", "end": None}
+                                ],
+                            }
+                        ],
+                    }
+                if params.get("id") == 777:
+                    return {
+                        "get": "coachs",
+                        "parameters": {"id": "777"},
+                        "errors": [],
+                        "results": 1,
+                        "response": [
+                            {
+                                "id": 777,
+                                "name": "Caretaker Boss",
+                                "nationality": "England",
+                                "height": "1.81 m",
+                                "weight": "78 kg",
+                                "career": [],
+                            }
+                        ],
+                    }
+                raise AssertionError(f"Unexpected API call: {endpoint} {params}")
+
+            with (
+                mock.patch.object(ApiFootballClient, "get", autospec=True, side_effect=fake_get_run2),
+                mock.patch.object(fetch_coaches_master, "load_api_key", return_value="test-key"),
+            ):
+                rc2 = fetch_coaches_master.main(
+                    [
+                        "--coach-silver-csv",
+                        str(silver_csv),
+                        "--raw-coaches-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--fetch-missing-by-id",
+                        "--delay",
+                        "0",
+                        "--gzip",
+                    ]
+                )
+                self.assertEqual(rc2, 0)
+                self.assertEqual(calls_run2, [("/coachs", {"team": 50}), ("/coachs", {"id": 777})])
+                self.assertTrue((raw_dir / "team_50.json").is_file())
+                self.assertTrue((raw_dir / "coach_777.json").is_file())
+                self.assertTrue(out_csv.is_file())
+                self.assertTrue(out_csv.with_name("coaches_master.csv.gz").is_file())
+
+            # Run 3: completely idempotent (0 API calls)
+            calls_run3: list[tuple[str, dict]] = []
+
+            def fake_get_run3(self_client: ApiFootballClient, endpoint: str, params: dict | None = None) -> dict:
+                calls_run3.append((endpoint, dict(params or {})))
+                return {"response": []}
+
+            with (
+                mock.patch.object(ApiFootballClient, "get", autospec=True, side_effect=fake_get_run3),
+                mock.patch.object(fetch_coaches_master, "load_api_key", return_value="test-key"),
+            ):
+                rc3 = fetch_coaches_master.main(
+                    [
+                        "--coach-silver-csv",
+                        str(silver_csv),
+                        "--raw-coaches-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--fetch-missing-by-id",
+                        "--delay",
+                        "0",
+                    ]
+                )
+                self.assertEqual(rc3, 0)
+                self.assertEqual(calls_run3, [])
+
+    def test_deduplication_and_silver_fallback_merge_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            raw_dir = tmp_path / "raw_coaches"
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            out_csv = tmp_path / "silver" / "coaches_master.csv"
+
+            # Same coach (id=4) appears in two different team JSONs with complementary fields and overlapping career
+            (raw_dir / "team_50.json").write_text(
+                json.dumps(
+                    {
+                        "response": [
+                            {
+                                "id": 4,
+                                "name": "Pep Guardiola",
+                                "firstname": "Josep",
+                                "lastname": "Guardiola i Sala",
+                                "age": 54,
+                                "birth": {"date": "1971-01-18", "place": "Santpedor", "country": "Spain"},
+                                "nationality": "Spain",
+                                "height": "180 cm",
+                                "weight": None,
+                                "photo": "https://api/4.png",
+                                "team": {"id": 50, "name": "Manchester City"},
+                                "career": [
+                                    {"team": {"id": 50, "name": "Manchester City"}, "start": "2016-07-01", "end": None},
+                                    {"team": {"id": 157, "name": "Bayern Munich"}, "start": "2013-07-01", "end": "2016-06-30"},
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (raw_dir / "team_529.json").write_text(
+                json.dumps(
+                    {
+                        "response": [
+                            {
+                                "id": 4,
+                                "name": "Pep Guardiola",
+                                "weight": "75 kg",
+                                "career": [
+                                    {"team": {"id": 157, "name": "Bayern Munich"}, "start": "2013-07-01", "end": "2016-06-30"},
+                                    {"team": {"id": 529, "name": "Barcelona"}, "start": "2008-07-01", "end": "2012-06-30"},
+                                    {"team": {"id": 529, "name": "Barcelona"}, "start": "2007-07-01", "end": "2008-06-30"},
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # Coach 999 exists ONLY in coach_season_club.csv -> must be merged via fallback
+            silver_csv = _write_coach_silver_csv(
+                tmp_path / "silver" / "coach_season_club.csv",
+                [
+                    {
+                        "coach_id_identity": 4,
+                        "coach_name_identity": "P. Guardiola",
+                        "coach_photo_identity": "https://silver/4.png",
+                        "team_id_identity": 50,
+                        "team_name_identity": "Manchester City",
+                        "season_identity": 2024,
+                    },
+                    {
+                        "coach_id_identity": 999,
+                        "coach_name_identity": "Old Name",
+                        "coach_photo_identity": "https://silver/999-old.png",
+                        "team_id_identity": 99,
+                        "team_name_identity": "Club X",
+                        "season_identity": 2023,
+                    },
+                    {
+                        "coach_id_identity": 999,
+                        "coach_name_identity": "Interim Manager",
+                        "coach_photo_identity": "https://silver/999-new.png",
+                        "team_id_identity": 99,
+                        "team_name_identity": "Club X",
+                        "season_identity": 2024,
+                    },
+                ],
+            )
+
+            rc = fetch_coaches_master.main(
+                [
+                    "--offline",
+                    "--coach-silver-csv",
+                    str(silver_csv),
+                    "--raw-coaches-dir",
+                    str(raw_dir),
+                    "--out-file",
+                    str(out_csv),
+                    "--gzip",
+                ]
+            )
+            self.assertEqual(rc, 0)
+
+            with out_csv.open("r", encoding="utf-8", newline="") as fh:
+                reader = csv.DictReader(fh)
+                self.assertEqual(reader.fieldnames, fetch_coaches_master.COACHES_MASTER_COLUMNS)
+                rows = {int(r["coach_id"]): r for r in reader}
+
+            self.assertEqual(set(rows.keys()), {4, 999})
+
+            pep = rows[4]
+            self.assertEqual(pep["coach_name"], "Pep Guardiola")
+            self.assertEqual(pep["firstname"], "Josep")
+            self.assertEqual(pep["lastname"], "Guardiola i Sala")
+            self.assertEqual(pep["age"], "54")
+            self.assertEqual(pep["birth_date"], "1971-01-18")
+            self.assertEqual(pep["birth_place"], "Santpedor")
+            self.assertEqual(pep["birth_country"], "Spain")
+            self.assertEqual(pep["nationality"], "Spain")
+            self.assertEqual(pep["height_cm"], "180")
+            self.assertEqual(pep["weight_kg"], "75")  # merged from team_529.json
+            self.assertEqual(pep["photo_url"], "https://api/4.png")
+            self.assertEqual(pep["current_team_id"], "50")
+            self.assertEqual(pep["current_team_name"], "Manchester City")
+            # 3 distinct clubs (50, 157, 529) across 4 stints
+            self.assertEqual(pep["career_clubs_count"], "3")
+            self.assertEqual(pep["career_first_start"], "2007-07-01")
+            career_parsed = json.loads(pep["career_json"])
+            self.assertEqual(len(career_parsed), 4)
+            self.assertEqual(career_parsed[0]["team_id"], 50)
+            self.assertEqual(career_parsed[-1]["start"], "2007-07-01")
+
+            # Fallback coach 999 uses latest season's name & photo
+            fallback = rows[999]
+            self.assertEqual(fallback["coach_name"], "Interim Manager")
+            self.assertEqual(fallback["photo_url"], "https://silver/999-new.png")
+            self.assertEqual(fallback["firstname"], "")
+            self.assertEqual(fallback["height_cm"], "")
+            self.assertEqual(fallback["career_clubs_count"], "")
+            self.assertEqual(fallback["career_json"], "")
+
+            # Gzip copy matches
+            with gzip.open(out_csv.with_name("coaches_master.csv.gz"), "rt", encoding="utf-8") as gz_fh:
+                gz_rows = list(csv.DictReader(gz_fh))
+            self.assertEqual(len(gz_rows), 2)
+
+    def test_plan_restriction_skips_team_and_continues(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            silver_csv = _write_coach_silver_csv(
+                tmp_path / "silver" / "coach_season_club.csv",
+                [
+                    {
+                        "coach_id_identity": 10,
+                        "coach_name_identity": "Coach A",
+                        "coach_photo_identity": "https://img/10.png",
+                        "team_id_identity": 100,
+                        "team_name_identity": "Restricted FC",
+                        "season_identity": 2024,
+                    },
+                    {
+                        "coach_id_identity": 20,
+                        "coach_name_identity": "Coach B",
+                        "coach_photo_identity": "https://img/20.png",
+                        "team_id_identity": 200,
+                        "team_name_identity": "Allowed FC",
+                        "season_identity": 2024,
+                    },
+                ],
+            )
+            raw_dir = tmp_path / "raw_coaches"
+            out_csv = tmp_path / "silver" / "coaches_master.csv"
+
+            def fake_get(self_client: ApiFootballClient, endpoint: str, params: dict | None = None) -> dict:
+                self_client.state.requests_made += 1
+                params = params or {}
+                if params.get("team") == 100:
+                    raise PlanRestrictionError("Plan does not cover this team.")
+                return {
+                    "response": [
+                        {"id": 20, "name": "Coach B", "nationality": "France", "career": []}
+                    ]
+                }
+
+            with (
+                mock.patch.object(ApiFootballClient, "get", autospec=True, side_effect=fake_get),
+                mock.patch.object(fetch_coaches_master, "load_api_key", return_value="test-key"),
+            ):
+                rc = fetch_coaches_master.main(
+                    [
+                        "--coach-silver-csv",
+                        str(silver_csv),
+                        "--raw-coaches-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--delay",
+                        "0",
+                    ]
+                )
+                self.assertEqual(rc, 0)
+                self.assertFalse((raw_dir / "team_100.json").exists())
+                self.assertTrue((raw_dir / "team_200.json").is_file())
+
+                with out_csv.open("r", encoding="utf-8", newline="") as fh:
+                    rows = {int(r["coach_id"]): r for r in csv.DictReader(fh)}
+                # Both coaches present: 20 from API, 10 via fallback
+                self.assertEqual(set(rows.keys()), {10, 20})
+                self.assertEqual(rows[20]["nationality"], "France")
+                self.assertEqual(rows[10]["coach_name"], "Coach A")
 
 
 if __name__ == "__main__":

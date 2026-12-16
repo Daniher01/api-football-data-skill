@@ -415,3 +415,11 @@ class ApiFootballClient:
             raise ValueError(f"API-Football /fixtures?ids= supports at most 20 IDs, got {len(fixture_ids)}.")
         ids_param = "-".join(str(int(fid)) for fid in fixture_ids)
         return self.get("/fixtures", {"ids": ids_param})
+
+    def get_team_coaches(self, team_id: int) -> dict[str, Any]:
+        """Fetch raw /coachs?team=<team_id> payload."""
+        return self.get("/coachs", {"team": int(team_id)})
+
+    def get_coach_by_id(self, coach_id: int) -> dict[str, Any]:
+        """Fetch raw /coachs?id=<coach_id> payload."""
+        return self.get("/coachs", {"id": int(coach_id)})
