@@ -871,4 +871,42 @@ def aggregate_by_season(
         }
         season_rows.append(row)
 
+    backfill_missing_positions(season_rows)
     return season_rows
+
+
+def backfill_missing_positions(season_rows: list[dict[str, Any]]) -> int:
+    """Fill missing ``position_identity`` using the player's most recent known position <= season.
+
+    Searches other stints of the same ``player_id`` with ``candidate_season <= row_season``
+    (preferring the latest season, breaking ties by highest minutes played). If no prior or
+    same-season position exists, leaves ``position_identity`` empty.
+    """
+    known_by_player: dict[Any, list[tuple[int, int, str]]] = defaultdict(list)
+    for row in season_rows:
+        pos = (row.get("position_identity") or "").strip()
+        pid = row.get("player_id_identity")
+        season = row.get("season_identity")
+        if pos and pid is not None and season is not None:
+            mins = int(row.get("minutes_participation") or 0)
+            known_by_player[pid].append((int(season), mins, pos))
+
+    for candidates in known_by_player.values():
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+
+    filled = 0
+    for row in season_rows:
+        pos = (row.get("position_identity") or "").strip()
+        if pos:
+            continue
+        pid = row.get("player_id_identity")
+        season = row.get("season_identity")
+        if pid is None or season is None:
+            continue
+        row_season = int(season)
+        for cand_season, _cand_mins, cand_pos in known_by_player.get(pid, ()):
+            if cand_season <= row_season:
+                row["position_identity"] = cand_pos
+                filled += 1
+                break
+    return filled
