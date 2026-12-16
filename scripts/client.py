@@ -399,3 +399,19 @@ class ApiFootballClient:
             "/standings",
             {"league": league_id, "season": season},
         )
+
+    def get_league_fixtures(self, league_id: int, season: int) -> dict[str, Any]:
+        """Fetch raw /fixtures?league=<league_id>&season=<season> payload."""
+        return self.get(
+            "/fixtures",
+            {"league": league_id, "season": season},
+        )
+
+    def get_fixtures_by_ids(self, fixture_ids: list[int] | tuple[int, ...]) -> dict[str, Any]:
+        """Fetch raw /fixtures?ids=<id1>-<id2>-... payload (max 20 IDs per API-Football)."""
+        if not fixture_ids:
+            raise ValueError("fixture_ids must be non-empty.")
+        if len(fixture_ids) > 20:
+            raise ValueError(f"API-Football /fixtures?ids= supports at most 20 IDs, got {len(fixture_ids)}.")
+        ids_param = "-".join(str(int(fid)) for fid in fixture_ids)
+        return self.get("/fixtures", {"ids": ids_param})
