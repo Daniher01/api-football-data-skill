@@ -397,7 +397,7 @@ class ApiFootballClient:
         """Fetch raw /standings?league=<league_id>&season=<season> payload."""
         return self.get(
             "/standings",
-            {"league": league_id, "season": season},
+            {"league": int(league_id), "season": int(season)},
         )
 
     def get_league_fixtures(self, league_id: int, season: int) -> dict[str, Any]:
@@ -423,3 +423,7 @@ class ApiFootballClient:
     def get_coach_by_id(self, coach_id: int) -> dict[str, Any]:
         """Fetch raw /coachs?id=<coach_id> payload."""
         return self.get("/coachs", {"id": int(coach_id)})
+
+    def get_team_transfers(self, team_id: int) -> dict[str, Any]:
+        """Fetch raw /transfers?team=<team_id> payload."""
+        return self.get("/transfers", {"team": int(team_id)})

@@ -11,7 +11,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from scripts import build_coach_silver, fetch_coaches_master, fetch_fixtures_harvest
+from scripts import (
+    build_coach_silver,
+    fetch_coaches_master,
+    fetch_fixtures_harvest,
+    fetch_standings,
+    fetch_transfers,
+)
 from scripts.client import (
     ApiFootballClient,
     CircuitBreakerOpenError,
@@ -1178,6 +1184,510 @@ class TestCoachesMasterHarvesterAndBuilder(unittest.TestCase):
                 self.assertEqual(set(rows.keys()), {10, 20})
                 self.assertEqual(rows[20]["nationality"], "France")
                 self.assertEqual(rows[10]["coach_name"], "Coach A")
+
+
+class TestFetchStandings(unittest.TestCase):
+    def test_standings_multi_group_flattening_and_offline_gzip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            raw_dir = tmp_path / "raw_standings"
+            season_dir = raw_dir / "season=2024"
+            season_dir.mkdir(parents=True, exist_ok=True)
+
+            payload = {
+                "results": 1,
+                "response": [
+                    {
+                        "league": {
+                            "id": 2,
+                            "name": "UEFA Champions League",
+                            "country": "World",
+                            "season": 2024,
+                            "standings": [
+                                [
+                                    {
+                                        "rank": 1,
+                                        "team": {"id": 50, "name": "Manchester City"},
+                                        "points": 15,
+                                        "goalsDiff": 10,
+                                        "group": "Group A",
+                                        "form": "WWWWW",
+                                        "status": "same",
+                                        "description": "Promotion - Round of 16",
+                                        "all": {
+                                            "played": 6,
+                                            "win": 5,
+                                            "draw": 0,
+                                            "lose": 1,
+                                            "goals": {"for": 16, "against": 6},
+                                        },
+                                    },
+                                    {
+                                        "rank": 2,
+                                        "team": {"id": 529, "name": "Barcelona"},
+                                        "points": 12,
+                                        "goalsDiff": 5,
+                                        "group": "Group A",
+                                        "form": "WWLWW",
+                                        "status": "up",
+                                        "description": "Promotion - Round of 16",
+                                        "all": {
+                                            "played": 6,
+                                            "win": 4,
+                                            "draw": 0,
+                                            "lose": 2,
+                                            "goals": {"for": 12, "against": 7},
+                                        },
+                                    },
+                                ],
+                                [
+                                    {
+                                        "rank": 1,
+                                        "team": {"id": 541, "name": "Real Madrid"},
+                                        "points": 16,
+                                        "goalsDiff": 11,
+                                        "group": "Group B",
+                                        "form": "WWDWW",
+                                        "status": "same",
+                                        "description": "Promotion - Round of 16",
+                                        "all": {
+                                            "played": 6,
+                                            "win": 5,
+                                            "draw": 1,
+                                            "lose": 0,
+                                            "goals": {"for": 14, "against": 3},
+                                        },
+                                    }
+                                ],
+                            ],
+                        }
+                    }
+                ],
+            }
+            (season_dir / "league=2_uefa-champions-league.json").write_text(
+                json.dumps(payload), encoding="utf-8"
+            )
+
+            out_csv = tmp_path / "silver" / "league_standings.csv"
+            with mock.patch.object(
+                fetch_standings,
+                "load_api_key",
+                side_effect=AssertionError("Offline mode must not load API key"),
+            ):
+                rc = fetch_standings.main(
+                    [
+                        "--raw-standings-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--offline",
+                        "--gzip",
+                    ]
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_csv.is_file())
+            gz_path = out_csv.with_name("league_standings.csv.gz")
+            self.assertTrue(gz_path.is_file())
+
+            with out_csv.open("r", encoding="utf-8", newline="") as fh:
+                reader = csv.DictReader(fh)
+                self.assertEqual(reader.fieldnames, fetch_standings.STANDINGS_SILVER_COLUMNS)
+                rows = list(reader)
+
+            self.assertEqual(len(rows), 3)
+            self.assertEqual(rows[0]["group_name"], "Group A")
+            self.assertEqual(rows[0]["rank"], "1")
+            self.assertEqual(rows[0]["team_id"], "50")
+            self.assertEqual(rows[0]["points"], "15")
+            self.assertEqual(rows[0]["goal_diff"], "10")
+            self.assertEqual(rows[0]["played"], "6")
+            self.assertEqual(rows[0]["wins"], "5")
+            self.assertEqual(rows[0]["draws"], "0")
+            self.assertEqual(rows[0]["losses"], "1")
+            self.assertEqual(rows[0]["goals_for"], "16")
+            self.assertEqual(rows[0]["goals_against"], "6")
+            self.assertEqual(rows[0]["form"], "WWWWW")
+            self.assertEqual(rows[0]["status"], "same")
+            self.assertEqual(rows[0]["description"], "Promotion - Round of 16")
+
+            self.assertEqual(rows[2]["group_name"], "Group B")
+            self.assertEqual(rows[2]["team_id"], "541")
+            self.assertEqual(rows[2]["team_name"], "Real Madrid")
+
+            with gzip.open(gz_path, "rt", encoding="utf-8", newline="") as gz_fh:
+                gz_rows = list(csv.DictReader(gz_fh))
+            self.assertEqual(len(gz_rows), 3)
+
+    def test_standings_resumable_plan_restriction_and_circuit_breaker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            config_path = _write_test_config(
+                tmp_path / "competitions.json",
+                [
+                    {"id": 39, "name": "Premier League", "country": "England"},
+                    {"id": 140, "name": "La Liga", "country": "Spain"},
+                ],
+            )
+            raw_dir = tmp_path / "raw_standings"
+            out_csv = tmp_path / "silver" / "league_standings.csv"
+            calls: list[tuple[int, int]] = []
+
+            def fake_get(self_client: ApiFootballClient, endpoint: str, params: dict | None = None) -> dict:
+                self.assertEqual(endpoint, "/standings")
+                params = params or {}
+                lid = int(params["league"])
+                ssn = int(params["season"])
+                calls.append((lid, ssn))
+                self_client.state.requests_made += 1
+                if lid == 140 and ssn == 2023:
+                    raise PlanRestrictionError("Plan does not cover season 2023.")
+                return {
+                    "results": 1,
+                    "response": [
+                        {
+                            "league": {
+                                "id": lid,
+                                "name": "League",
+                                "country": "Country",
+                                "season": ssn,
+                                "standings": [
+                                    [
+                                        {
+                                            "rank": 1,
+                                            "team": {"id": lid * 10, "name": f"Team {lid}"},
+                                            "points": 80,
+                                            "goalsDiff": 30,
+                                            "group": "Regular",
+                                            "form": "WWWWW",
+                                            "status": "same",
+                                            "description": "Champion",
+                                            "all": {
+                                                "played": 38,
+                                                "win": 25,
+                                                "draw": 5,
+                                                "lose": 8,
+                                                "goals": {"for": 70, "against": 40},
+                                            },
+                                        }
+                                    ]
+                                ],
+                            }
+                        }
+                    ],
+                }
+
+            with (
+                mock.patch.object(ApiFootballClient, "get", autospec=True, side_effect=fake_get),
+                mock.patch.object(fetch_standings, "load_api_key", return_value="test-key"),
+            ):
+                rc1 = fetch_standings.main(
+                    [
+                        "--config",
+                        str(config_path),
+                        "--seasons",
+                        "2023,2024",
+                        "--raw-standings-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--delay",
+                        "0",
+                    ]
+                )
+                self.assertEqual(rc1, 0)
+                self.assertEqual(calls, [(39, 2023), (39, 2024), (140, 2023), (140, 2024)])
+                self.assertTrue((raw_dir / "season=2023" / "league=39_premier-league.json").is_file())
+                self.assertFalse((raw_dir / "season=2023" / "league=140_la-liga.json").exists())
+                self.assertTrue((raw_dir / "season=2024" / "league=140_la-liga.json").is_file())
+
+                # Second run skips existing Bronze files and only retries the missing (140, 2023)
+                calls.clear()
+                rc2 = fetch_standings.main(
+                    [
+                        "--config",
+                        str(config_path),
+                        "--seasons",
+                        "2024",
+                        "--raw-standings-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--delay",
+                        "0",
+                    ]
+                )
+                self.assertEqual(rc2, 0)
+                self.assertEqual(calls, [])
+
+            # CircuitBreakerOpenError exits cleanly with 0
+            def fake_get_cb(self_client: ApiFootballClient, endpoint: str, params: dict | None = None) -> dict:
+                raise CircuitBreakerOpenError("Daily quota reached.")
+
+            with (
+                mock.patch.object(ApiFootballClient, "get", autospec=True, side_effect=fake_get_cb),
+                mock.patch.object(fetch_standings, "load_api_key", return_value="test-key"),
+            ):
+                rc_cb = fetch_standings.main(
+                    [
+                        "--config",
+                        str(config_path),
+                        "--seasons",
+                        "2025",
+                        "--raw-standings-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--delay",
+                        "0",
+                    ]
+                )
+                self.assertEqual(rc_cb, 0)
+
+
+class TestFetchTransfers(unittest.TestCase):
+    def test_infer_transfer_season(self) -> None:
+        self.assertEqual(fetch_transfers.infer_transfer_season("2024-07-01"), 2024)
+        self.assertEqual(fetch_transfers.infer_transfer_season("2024-08-31"), 2024)
+        self.assertEqual(fetch_transfers.infer_transfer_season("2024-12-15"), 2024)
+        self.assertEqual(fetch_transfers.infer_transfer_season("2024-06-30"), 2023)
+        self.assertEqual(fetch_transfers.infer_transfer_season("2024-01-15"), 2023)
+        self.assertEqual(fetch_transfers.infer_transfer_season("2024-08-10T00:00:00+00:00"), 2024)
+        self.assertIsNone(fetch_transfers.infer_transfer_season(""))
+        self.assertIsNone(fetch_transfers.infer_transfer_season(None))
+        self.assertIsNone(fetch_transfers.infer_transfer_season("not-a-date"))
+        self.assertIsNone(fetch_transfers.infer_transfer_season("2024-13-01"))
+        self.assertIsNone(fetch_transfers.infer_transfer_season("2024-02-30"))
+        self.assertIsNone(fetch_transfers.infer_transfer_season("2024-08"))
+
+    def test_transfers_deduplication_and_offline_gzip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            raw_dir = tmp_path / "raw_transfers"
+            raw_dir.mkdir(parents=True, exist_ok=True)
+
+            shared_transfer = {
+                "date": "2024-08-15",
+                "type": "€ 45M",
+                "teams": {
+                    "in": {"id": 50, "name": "Manchester City"},
+                    "out": {"id": 529, "name": "Barcelona"},
+                },
+            }
+            winter_transfer = {
+                "date": "2025-01-20",
+                "type": "Loan",
+                "teams": {
+                    "in": {"id": 529, "name": "Barcelona"},
+                    "out": {"id": 541, "name": "Real Madrid"},
+                },
+            }
+            invalid_date_transfer = {
+                "date": "invalid-date",
+                "type": "Free",
+                "teams": {
+                    "in": {"id": 50, "name": "Manchester City"},
+                    "out": {"id": 157, "name": "Bayern Munich"},
+                },
+            }
+
+            (raw_dir / "team_50.json").write_text(
+                json.dumps(
+                    {
+                        "response": [
+                            {
+                                "player": {"id": 1001, "name": "Player One"},
+                                "transfers": [shared_transfer, invalid_date_transfer],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (raw_dir / "team_529.json").write_text(
+                json.dumps(
+                    {
+                        "response": [
+                            {
+                                "player": {"id": 1001, "name": "Player One"},
+                                "transfers": [shared_transfer],
+                            },
+                            {
+                                "player": {"id": 1002, "name": "Player Two"},
+                                "transfers": [winter_transfer],
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            out_csv = tmp_path / "silver" / "club_transfers.csv"
+            with mock.patch.object(
+                fetch_transfers,
+                "load_api_key",
+                side_effect=AssertionError("Offline mode must not load API key"),
+            ):
+                rc = fetch_transfers.main(
+                    [
+                        "--raw-transfers-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--offline",
+                        "--gzip",
+                    ]
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_csv.is_file())
+            gz_path = out_csv.with_name("club_transfers.csv.gz")
+            self.assertTrue(gz_path.is_file())
+
+            with out_csv.open("r", encoding="utf-8", newline="") as fh:
+                reader = csv.DictReader(fh)
+                self.assertEqual(reader.fieldnames, fetch_transfers.TRANSFERS_SILVER_COLUMNS)
+                rows = list(reader)
+
+            # 4 raw transfers -> 1 duplicate removed -> 3 unique rows
+            self.assertEqual(len(rows), 3)
+            by_date = {r["transfer_date"]: r for r in rows}
+
+            self.assertEqual(by_date["2024-08-15"]["season_inferred"], "2024")
+            self.assertEqual(by_date["2024-08-15"]["player_id"], "1001")
+            self.assertEqual(by_date["2024-08-15"]["team_in_id"], "50")
+            self.assertEqual(by_date["2024-08-15"]["team_out_id"], "529")
+
+            self.assertEqual(by_date["2025-01-20"]["season_inferred"], "2024")
+            self.assertEqual(by_date["2025-01-20"]["player_id"], "1002")
+            self.assertEqual(by_date["2025-01-20"]["transfer_type"], "Loan")
+
+            self.assertEqual(by_date["invalid-date"]["season_inferred"], "")
+
+            with gzip.open(gz_path, "rt", encoding="utf-8", newline="") as gz_fh:
+                gz_rows = list(csv.DictReader(gz_fh))
+            self.assertEqual(len(gz_rows), 3)
+
+    def test_transfers_resumable_plan_restriction_and_circuit_breaker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            silver_csv = _write_coach_silver_csv(
+                tmp_path / "silver" / "coach_season_club.csv",
+                [
+                    {
+                        "coach_id_identity": 10,
+                        "coach_name_identity": "Coach A",
+                        "coach_photo_identity": "",
+                        "team_id_identity": 100,
+                        "team_name_identity": "Restricted FC",
+                        "season_identity": 2024,
+                    },
+                    {
+                        "coach_id_identity": 20,
+                        "coach_name_identity": "Coach B",
+                        "coach_photo_identity": "",
+                        "team_id_identity": 200,
+                        "team_name_identity": "Allowed FC",
+                        "season_identity": 2024,
+                    },
+                    {
+                        "coach_id_identity": 21,
+                        "coach_name_identity": "Coach C",
+                        "coach_photo_identity": "",
+                        "team_id_identity": 200,
+                        "team_name_identity": "Allowed FC",
+                        "season_identity": 2025,
+                    },
+                ],
+            )
+            raw_dir = tmp_path / "raw_transfers"
+            out_csv = tmp_path / "silver" / "club_transfers.csv"
+            calls: list[int] = []
+
+            def fake_get(self_client: ApiFootballClient, endpoint: str, params: dict | None = None) -> dict:
+                self.assertEqual(endpoint, "/transfers")
+                tid = int((params or {})["team"])
+                calls.append(tid)
+                self_client.state.requests_made += 1
+                if tid == 100:
+                    raise PlanRestrictionError("Plan does not cover team 100.")
+                return {
+                    "response": [
+                        {
+                            "player": {"id": 77, "name": "Star Player"},
+                            "transfers": [
+                                {
+                                    "date": "2024-07-10",
+                                    "type": "€ 20M",
+                                    "teams": {
+                                        "in": {"id": 200, "name": "Allowed FC"},
+                                        "out": {"id": 300, "name": "Seller FC"},
+                                    },
+                                }
+                            ],
+                        }
+                    ]
+                }
+
+            with (
+                mock.patch.object(ApiFootballClient, "get", autospec=True, side_effect=fake_get),
+                mock.patch.object(fetch_transfers, "load_api_key", return_value="test-key"),
+            ):
+                rc1 = fetch_transfers.main(
+                    [
+                        "--coach-silver-csv",
+                        str(silver_csv),
+                        "--raw-transfers-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--delay",
+                        "0",
+                    ]
+                )
+                self.assertEqual(rc1, 0)
+                self.assertEqual(calls, [100, 200])
+                self.assertFalse((raw_dir / "team_100.json").exists())
+                self.assertTrue((raw_dir / "team_200.json").is_file())
+
+                # Second run skips team_200.json and only attempts missing team_100
+                calls.clear()
+                rc2 = fetch_transfers.main(
+                    [
+                        "--coach-silver-csv",
+                        str(silver_csv),
+                        "--raw-transfers-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--delay",
+                        "0",
+                    ]
+                )
+                self.assertEqual(rc2, 0)
+                self.assertEqual(calls, [100])
+
+            # CircuitBreakerOpenError exits cleanly with 0
+            def fake_get_cb(self_client: ApiFootballClient, endpoint: str, params: dict | None = None) -> dict:
+                raise CircuitBreakerOpenError("Daily quota reached.")
+
+            with (
+                mock.patch.object(ApiFootballClient, "get", autospec=True, side_effect=fake_get_cb),
+                mock.patch.object(fetch_transfers, "load_api_key", return_value="test-key"),
+            ):
+                rc_cb = fetch_transfers.main(
+                    [
+                        "--coach-silver-csv",
+                        str(silver_csv),
+                        "--raw-transfers-dir",
+                        str(raw_dir),
+                        "--out-file",
+                        str(out_csv),
+                        "--delay",
+                        "0",
+                    ]
+                )
+                self.assertEqual(rc_cb, 0)
 
 
 if __name__ == "__main__":
