@@ -176,6 +176,46 @@ DEFAULT_TARGETS_2026: tuple[ComplementaryLeagueTarget, ...] = (
             SofascoreSubTournament(17073, 97382, "Primera Federacion 26/27"),
         ),
     ),
+    ComplementaryLeagueTarget(
+        af_league_id=75,
+        af_league_name="Serie C",
+        slug="serie-c",
+        country="Brazil",
+        season=2025,
+        sub_tournaments=(
+            SofascoreSubTournament(1281, 72841, "Brasileiro Serie C 2025"),
+        ),
+    ),
+    ComplementaryLeagueTarget(
+        af_league_id=75,
+        af_league_name="Serie C",
+        slug="serie-c",
+        country="Brazil",
+        season=2026,
+        sub_tournaments=(
+            SofascoreSubTournament(1281, 90642, "Brasileiro Serie C 2026"),
+        ),
+    ),
+    ComplementaryLeagueTarget(
+        af_league_id=629,
+        af_league_name="Brasileirão Sub-20",
+        slug="brasileirao-sub-20",
+        country="Brazil",
+        season=2025,
+        sub_tournaments=(
+            SofascoreSubTournament(9233, 72827, "U20 Brasileiro Serie A 2025"),
+        ),
+    ),
+    ComplementaryLeagueTarget(
+        af_league_id=629,
+        af_league_name="Brasileirão Sub-20",
+        slug="brasileirao-sub-20",
+        country="Brazil",
+        season=2026,
+        sub_tournaments=(
+            SofascoreSubTournament(9233, 89720, "U20 Brasileiro Serie A 2026"),
+        ),
+    ),
 )
 
 

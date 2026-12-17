@@ -83,6 +83,8 @@
     { "id": 95, "name": "Segunda Liga", "country": "Portugal", "type": "League", "tier": "europe_bridge_second" },
     { "id": 41, "name": "League One", "country": "England", "type": "League", "tier": "europe_bridge_second" },
 
-    { "id": 435, "name": "Primera Federación", "country": "Spain", "type": "League", "tier": "europe_third_div" }
+    { "id": 435, "name": "Primera Federación", "country": "Spain", "type": "League", "tier": "europe_third_div" },
+    { "id": 75, "name": "Serie C", "country": "Brazil", "type": "League", "tier": "south_america_third_div" },
+    { "id": 629, "name": "Brasileirão Sub-20", "country": "Brazil", "type": "League", "tier": "youth" }
   ]
 }
