@@ -156,6 +156,26 @@ DEFAULT_TARGETS_2026: tuple[ComplementaryLeagueTarget, ...] = (
             SofascoreSubTournament(11615, 88355, "Liga Bantrab, Clausura 2026"),
         ),
     ),
+    ComplementaryLeagueTarget(
+        af_league_id=435,
+        af_league_name="Primera Federación",
+        slug="primera-federacion",
+        country="Spain",
+        season=2025,
+        sub_tournaments=(
+            SofascoreSubTournament(17073, 77727, "Primera Federacion 25/26"),
+        ),
+    ),
+    ComplementaryLeagueTarget(
+        af_league_id=435,
+        af_league_name="Primera Federación",
+        slug="primera-federacion",
+        country="Spain",
+        season=2026,
+        sub_tournaments=(
+            SofascoreSubTournament(17073, 97382, "Primera Federacion 26/27"),
+        ),
+    ),
 )
 
 

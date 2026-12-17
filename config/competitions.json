@@ -81,6 +81,8 @@
 
     { "id": 89, "name": "Eerste Divisie", "country": "Netherlands", "type": "League", "tier": "europe_bridge_second" },
     { "id": 95, "name": "Segunda Liga", "country": "Portugal", "type": "League", "tier": "europe_bridge_second" },
-    { "id": 41, "name": "League One", "country": "England", "type": "League", "tier": "europe_bridge_second" }
+    { "id": 41, "name": "League One", "country": "England", "type": "League", "tier": "europe_bridge_second" },
+
+    { "id": 435, "name": "Primera Federación", "country": "Spain", "type": "League", "tier": "europe_third_div" }
   ]
 }
