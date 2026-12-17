@@ -301,6 +301,110 @@ def _format_bytes(size: int) -> str:
     return f"{size / (1024 * 1024):.2f} MB"
 
 
+def _synthesize_missing_team_statistics(
+    raw_dir: Path,
+    comp_rows_by_player: dict[int, list[dict[str, Any]]],
+    team_stats_index: dict[tuple[int, int, int], dict[str, Any]],
+) -> int:
+    """Populate fallback team_statistics entries from Bronze standings.json + squad totals.
+
+    Used when a league-season (e.g. Sofascore-supplemented 2026 leagues) lacks per-club
+    `team_statistics.json` from API-Football, so `club_context` and `club_share` metrics
+    (`% minutos del club`, `% goles del club`, `% tarjetas del club`) remain populated.
+    """
+    # 1. Load standings.json indexed by (season, league_id, team_id)
+    standings_by_key: dict[tuple[int, int, int], dict[str, int]] = {}
+    if raw_dir.is_dir():
+        for st_path in sorted(raw_dir.glob("season=*/league=*/standings.json")):
+            if not st_path.is_file():
+                continue
+            league_dir = st_path.parent
+            season_dir = league_dir.parent
+            season = _parse_int_prefix(season_dir.name, "season=")
+            league_id = _parse_int_prefix(league_dir.name, "league=")
+            if season is None or league_id is None:
+                continue
+            payload = _read_json(st_path)
+            if not isinstance(payload, dict):
+                continue
+            for item in payload.get("response") or []:
+                league_obj = (item or {}).get("league") or {}
+                for group in league_obj.get("standings") or []:
+                    if not isinstance(group, list):
+                        continue
+                    for entry in group:
+                        tid = _safe_int(((entry or {}).get("team") or {}).get("id"))
+                        if tid is None:
+                            continue
+                        all_blk = (entry or {}).get("all") or {}
+                        played = _safe_int(all_blk.get("played")) or 0
+                        wins = _safe_int(all_blk.get("win")) or 0
+                        goals_blk = all_blk.get("goals") or {}
+                        gf = _safe_int(goals_blk.get("for")) or 0
+                        ga = _safe_int(goals_blk.get("against")) or 0
+                        key = (season, league_id, tid)
+                        # Some leagues split Apertura/Clausura into multiple standings tables; keep highest played
+                        prev = standings_by_key.get(key)
+                        if prev is None or played > prev["played"]:
+                            standings_by_key[key] = {
+                                "played": played,
+                                "wins": wins,
+                                "gf": gf,
+                                "ga": ga,
+                            }
+
+    # 2. Aggregate squad totals per (season, league_id, team_id) for missing keys
+    squad_totals: dict[tuple[int, int, int], dict[str, int]] = defaultdict(
+        lambda: {"max_apps": 0, "goals": 0, "yellow": 0, "red": 0}
+    )
+    for rows in comp_rows_by_player.values():
+        for row in rows:
+            season = _safe_int(row.get("season_identity"))
+            lid = _safe_int(row.get("league_id_identity"))
+            tid = _safe_int(row.get("team_id_identity"))
+            if season is None or lid is None or tid is None:
+                continue
+            key = (season, lid, tid)
+            if key in team_stats_index:
+                continue
+            acc = squad_totals[key]
+            apps = int(row.get("appearances_participation") or 0)
+            if apps > acc["max_apps"]:
+                acc["max_apps"] = apps
+            acc["goals"] += int(row.get("goals_offensive") or 0)
+            acc["yellow"] += int(row.get("yellow_cards_defensive") or 0) + int(
+                row.get("yellowred_cards_defensive") or 0
+            )
+            acc["red"] += int(row.get("red_cards_defensive") or 0)
+
+    added = 0
+    for key, acc in squad_totals.items():
+        st = standings_by_key.get(key)
+        played = max(st["played"] if st else 0, acc["max_apps"])
+        if played <= 0:
+            continue
+        wins = st["wins"] if st else 0
+        gf = max(st["gf"] if st else 0, acc["goals"])
+        ga = st["ga"] if st else 0
+        team_stats_index[key] = {
+            "fixtures": {
+                "played": {"total": played},
+                "wins": {"total": wins},
+            },
+            "goals": {
+                "for": {"total": {"total": gf}},
+                "against": {"total": {"total": ga}},
+            },
+            "cards": {
+                "yellow": {"0-15": {"total": acc["yellow"]}},
+                "red": {"0-15": {"total": acc["red"]}},
+            },
+        }
+        added += 1
+
+    return added
+
+
 def build_gold_lake(
     raw_dir: Path = DEFAULT_RAW_DIR,
     out_file: Path = DEFAULT_OUT_FILE,
@@ -320,6 +424,7 @@ def build_gold_lake(
     comp_rows_by_player = load_deduplicated_competition_rows(raw_dir)
     injuries_index, seasons_with_injuries = load_injuries_index(raw_dir)
     team_stats_index = load_team_statistics_index(raw_dir)
+    _synthesize_missing_team_statistics(raw_dir, comp_rows_by_player, team_stats_index)
 
     # Compute global last_season_seen per player across ALL competition/season records
     last_season_by_player: dict[int, int] = {

@@ -38,16 +38,26 @@ _CLUB_STOPWORDS = frozenset(
         "cd",
         "ca",
         "cs",
+        "csd",
+        "mc",
         "sc",
         "ac",
         "sd",
         "ud",
+        "uy",
+        "f",
+        "c",
+        "sp",
         "club",
+        "academia",
         "deportivo",
         "atletico",
         "sporting",
+        "sportivo",
         "futbol",
         "football",
+        "united",
+        "argentino",
         "de",
         "del",
         "la",
@@ -57,6 +67,30 @@ _CLUB_STOPWORDS = frozenset(
         "san",
     }
 )
+
+# Explicit country-scoped alias normalizations (sofascore_norm -> api_football_norm)
+_CLUB_ALIASES_BY_COUNTRY: dict[tuple[str, str], str] = {
+    ("uruguay", "club atletico penarol"): "penarol",
+    ("uruguay", "liverpool uy"): "liverpool montevideo",
+    ("uruguay", "montevideo city torque"): "atletico torque",
+    ("uruguay", "montevideo wanderers"): "wanderers",
+    ("uruguay", "juventud de las piedras"): "juventud",
+    ("uruguay", "ca cerro"): "cerro",
+    ("venezuela", "caracas f c"): "caracas fc",
+    ("venezuela", "academia puerto cabello"): "puerto cabello",
+    ("paraguay", "libertad"): "libertad asuncion",
+    ("paraguay", "sportivo san lorenzo"): "club sp san lorenzo",
+    ("argentina", "club atletico colon"): "colon santa fe",
+    ("argentina", "gimnasia y esgrima de jujuy"): "gimnasia jujuy",
+    ("argentina", "gimnasia y tiro de salta"): "gimnasia y tiro",
+    ("argentina", "central norte de salta"): "central norte",
+    ("argentina", "san martin de san juan"): "san martin s j",
+    ("argentina", "estudiantes de buenos aires"): "ca estudiantes",
+    ("argentina", "agropecuario argentino"): "agropecuario",
+    ("panama", "veraguas united fc"): "veraguas",
+    ("guatemala", "csd municipal"): "municipal",
+    ("guatemala", "csd xelaju mc"): "xelaju",
+}
 
 _SOUTH_AMERICA_COUNTRIES = frozenset(
     {
@@ -142,6 +176,8 @@ def _build_bronze_indexes(
     clubs_by_league: dict[tuple[int, str], tuple[int, str]] = {}
     clubs_core_by_league: dict[tuple[int, str], tuple[int, str]] = {}
     clubs_by_country: dict[tuple[str, str], tuple[int, str]] = {}
+    clubs_core_by_country: dict[tuple[str, str], list[tuple[int, str]]] = defaultdict(list)
+    seen_club_core_country: set[tuple[str, str, int]] = set()
     clubs_global: dict[str, list[tuple[int, str]]] = defaultdict(list)
     seen_club_global: set[tuple[str, int]] = set()
 
@@ -175,6 +211,9 @@ def _build_bronze_indexes(
                     clubs_core_by_league.setdefault((int(lid), tcore), (int(tid), tname))
             if country:
                 clubs_by_country.setdefault((country, tnorm), (int(tid), tname))
+                if tcore and (country, tcore, int(tid)) not in seen_club_core_country:
+                    seen_club_core_country.add((country, tcore, int(tid)))
+                    clubs_core_by_country[(country, tcore)].append((int(tid), tname))
             if (tnorm, int(tid)) not in seen_club_global:
                 seen_club_global.add((tnorm, int(tid)))
                 clubs_global[tnorm].append((int(tid), tname))
@@ -232,6 +271,7 @@ def _build_bronze_indexes(
         "clubs_by_league": clubs_by_league,
         "clubs_core_by_league": clubs_core_by_league,
         "clubs_by_country": clubs_by_country,
+        "clubs_core_by_country": clubs_core_by_country,
         "clubs_global": clubs_global,
         "player_meta": player_meta,
         "players_by_team_exact": players_by_team_exact,
@@ -250,6 +290,7 @@ def _build_bronze_indexes(
 def _resolve_club(
     sf_team_id: int,
     sf_team_name: str,
+    sf_team_slug: str,
     af_league_id: int,
     country_norm: str,
     idx: dict[str, Any],
@@ -257,7 +298,20 @@ def _resolve_club(
     """Return (team_id, team_name, matched_existing)."""
     tnorm = _norm(sf_team_name)
     tcore = _club_core_norm(sf_team_name)
+    slug_norm = _norm(sf_team_slug)
 
+    # 0. Explicit country-scoped alias
+    alias_norm = _CLUB_ALIASES_BY_COUNTRY.get((country_norm, tnorm))
+    if alias_norm:
+        hit = idx["clubs_by_country"].get((country_norm, alias_norm))
+        if hit:
+            return hit[0], hit[1], True
+        alias_core = _club_core_norm(alias_norm)
+        country_core_hits = idx["clubs_core_by_country"].get((country_norm, alias_core), [])
+        if len(country_core_hits) == 1:
+            return country_core_hits[0][0], country_core_hits[0][1], True
+
+    # 1. Same league exact / core / slug
     hit = idx["clubs_by_league"].get((af_league_id, tnorm))
     if hit:
         return hit[0], hit[1], True
@@ -266,10 +320,26 @@ def _resolve_club(
     if hit:
         return hit[0], hit[1], True
 
+    if slug_norm:
+        hit = idx["clubs_by_league"].get((af_league_id, slug_norm))
+        if hit:
+            return hit[0], hit[1], True
+
+    # 2. Same country exact / slug / unique core
     hit = idx["clubs_by_country"].get((country_norm, tnorm))
     if hit:
         return hit[0], hit[1], True
 
+    if slug_norm:
+        hit = idx["clubs_by_country"].get((country_norm, slug_norm))
+        if hit:
+            return hit[0], hit[1], True
+
+    country_core_hits = idx["clubs_core_by_country"].get((country_norm, tcore), [])
+    if len(country_core_hits) == 1:
+        return country_core_hits[0][0], country_core_hits[0][1], True
+
+    # 3. Unique global exact match
     global_hits = idx["clubs_global"].get(tnorm, [])
     if len(global_hits) == 1:
         return global_hits[0][0], global_hits[0][1], True
@@ -445,12 +515,14 @@ def load_sofascore_supplement_rows(
             )
             p_data = primary_rec.get("data") or {}
             sf_player_name = str((p_data.get("player") or {}).get("name") or "").strip()
-            sf_team_name = str((p_data.get("team") or {}).get("name") or "").strip()
+            sf_team_obj = p_data.get("team") or {}
+            sf_team_name = str(sf_team_obj.get("name") or "").strip()
+            sf_team_slug = str(sf_team_obj.get("slug") or "").strip()
             pos_code = str(primary_rec.get("position_code") or "").upper()
             canonical_pos = _POS_CODE_TO_CANONICAL.get(pos_code)
 
             resolved_tid, resolved_tname, club_matched = _resolve_club(
-                sf_tid, sf_team_name, af_league_id, country_norm, bronze_idx
+                sf_tid, sf_team_name, sf_team_slug, af_league_id, country_norm, bronze_idx
             )
             club_id_map[str(sf_tid)] = {
                 "sofascore_name": sf_team_name,
