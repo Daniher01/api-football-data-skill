@@ -25,6 +25,7 @@ from scripts.aggregator import (
 )
 from scripts.clubelo import ClubEloClient
 from scripts.raw_store import DEFAULT_RAW_DIR
+from scripts.sofascore_supplement import load_sofascore_supplement_rows
 from scripts.transfermarkt import TransfermarktClient
 
 
@@ -155,6 +156,33 @@ def load_deduplicated_competition_rows(
                 new_rank = (row["minutes_participation"], row["appearances_participation"])
                 if new_rank > existing_rank:
                     dedup[key] = row
+
+    # Complementary Sofascore supplement (strictly for sparse API-Football league-seasons < 50 rows)
+    sofa_rows, sofa_summary = load_sofascore_supplement_rows(raw_dir, dedup)
+    if sofa_rows:
+        print(
+            f"Sofascore supplement merged: {sofa_summary['rows_added']} rows across "
+            f"{sofa_summary['leagues_loaded']} sparse leagues "
+            f"(clubs matched: {sofa_summary['clubs_matched']}, new: {sofa_summary['clubs_new']}; "
+            f"players matched: {sofa_summary['players_matched']}, new: {sofa_summary['players_new']})"
+        )
+        for row in sofa_rows:
+            pid = _safe_int(row.get("player_id_identity"))
+            tid = _safe_int(row.get("team_id_identity"))
+            season_val = _safe_int(row.get("season_identity"))
+            lid = _safe_int(row.get("league_id_identity"))
+            if pid is None or tid is None or season_val is None or lid is None:
+                continue
+            key = (pid, season_val, tid, lid)
+            existing = dedup.get(key)
+            if existing is None or (
+                row["minutes_participation"],
+                row["appearances_participation"],
+            ) > (
+                existing["minutes_participation"],
+                existing["appearances_participation"],
+            ):
+                dedup[key] = row
 
     by_player: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for (pid, _season, _tid, _lkey), row in dedup.items():
