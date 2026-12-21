@@ -12,6 +12,7 @@ from pathlib import Path
 
 from scripts.aggregator import BY_SEASON_COLUMNS
 from scripts.build_gold_lake import build_gold_lake, main as build_gold_main
+from scripts.sofascore_advanced import ADVANCED_SILVER_COLUMNS
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -139,7 +140,7 @@ class TestGoldSchemaAndConfig(unittest.TestCase):
         self.assertEqual(cfg["active_season"], 2026)
         self.assertEqual(cfg["active_season_label"], "2026-2027")
         self.assertEqual(cfg["default_last_n_seasons"], 6)
-        self.assertEqual(len(cfg["competitions"]), 68)
+        self.assertEqual(len(cfg["competitions"]), 71)
 
 
 class TestBuildGoldLake(unittest.TestCase):
@@ -417,7 +418,10 @@ class TestBuildGoldLake(unittest.TestCase):
 
             with out_file.open("r", encoding="utf-8", newline="") as fh:
                 reader = csv.DictReader(fh)
-                self.assertEqual(reader.fieldnames, BY_SEASON_COLUMNS)
+                self.assertEqual(
+                    reader.fieldnames,
+                    list(BY_SEASON_COLUMNS) + list(ADVANCED_SILVER_COLUMNS),
+                )
                 rows = {row["record_id_identity"]: row for row in reader}
 
             self.assertEqual(

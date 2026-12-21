@@ -25,6 +25,10 @@ from scripts.aggregator import (
 )
 from scripts.clubelo import ClubEloClient
 from scripts.raw_store import DEFAULT_RAW_DIR
+from scripts.sofascore_advanced import (
+    ADVANCED_SILVER_COLUMNS,
+    load_sofascore_advanced_index,
+)
 from scripts.sofascore_supplement import load_sofascore_supplement_rows
 from scripts.transfermarkt import TransfermarktClient
 
@@ -48,6 +52,9 @@ class BuildSummary:
     tm_match_rate_pct: float
     out_file: Path
     out_file_bytes: int
+    adv_matched_rows: int = 0
+    adv_xg_rows: int = 0
+    adv_seasons: tuple[int, ...] = ()
 
 
 def _read_json(path: Path) -> Any | None:
@@ -415,6 +422,8 @@ def build_gold_lake(
     skip_transfermarkt: bool = False,
     transfermarkt_offline: bool = False,
     transfermarkt_dir: Path | None = None,
+    skip_advanced: bool = False,
+    advanced_seasons: set[int] | None = None,
 ) -> BuildSummary:
     """Consolidate Bronze raw JSONs into the single master Gold CSV atomically."""
     raw_dir = Path(raw_dir)
@@ -451,6 +460,17 @@ def build_gold_lake(
         )
         tm_client.ensure_loaded()
 
+    advanced_index: dict[tuple[int, int, int], dict[str, float | None]] = {}
+    advanced_stats: dict[str, Any] = {"seasons_applied": []}
+    if not skip_advanced:
+        advanced_index, advanced_stats = load_sofascore_advanced_index(
+            raw_dir,
+            comp_rows_by_player,
+            allowed_seasons=advanced_seasons,
+        )
+
+    silver_columns = list(BY_SEASON_COLUMNS) + list(ADVANCED_SILVER_COLUMNS)
+
     out_file.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = out_file.with_name(f".{out_file.name}.{os.getpid()}.tmp")
 
@@ -461,10 +481,12 @@ def build_gold_lake(
     seasons_seen: set[int] = set()
     elo_matched_rows = 0
     tm_matched_rows = 0
+    adv_matched_rows = 0
+    adv_xg_rows = 0
 
     try:
         with tmp_path.open("w", encoding="utf-8", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=BY_SEASON_COLUMNS, extrasaction="ignore")
+            writer = csv.DictWriter(fh, fieldnames=silver_columns, extrasaction="ignore")
             writer.writeheader()
 
             for pid in sorted(comp_rows_by_player.keys()):
@@ -527,8 +549,16 @@ def build_gold_lake(
                 )
 
                 for out_row in season_rows:
+                    adv_rec = advanced_index.get(
+                        (pid, out_row["team_id_identity"], out_row["season_identity"])
+                    )
+                    if adv_rec is not None:
+                        out_row.update(adv_rec)
+                        adv_matched_rows += 1
+                        if adv_rec.get("xg_p90_advanced") is not None:
+                            adv_xg_rows += 1
                     writer.writerow(
-                        {col: ("" if out_row.get(col) is None else out_row.get(col)) for col in BY_SEASON_COLUMNS}
+                        {col: ("" if out_row.get(col) is None else out_row.get(col)) for col in silver_columns}
                     )
                     total_rows += 1
                     unique_players_set.add(pid)
@@ -570,6 +600,9 @@ def build_gold_lake(
         tm_match_rate_pct=tm_rate,
         out_file=out_file,
         out_file_bytes=out_bytes,
+        adv_matched_rows=adv_matched_rows,
+        adv_xg_rows=adv_xg_rows,
+        adv_seasons=tuple(advanced_stats.get("seasons_applied") or ()),
     )
 
 
@@ -589,7 +622,9 @@ def print_quality_report(summary: BuildSummary, active_season: int) -> None:
         f"  - ClubElo match rate: {summary.elo_match_rate_pct:.2f}% "
         f"({summary.elo_matched_rows}/{summary.total_rows} rows)\n"
         f"  - Transfermarkt match rate: {summary.tm_match_rate_pct:.2f}% "
-        f"({summary.tm_matched_rows}/{summary.total_rows} rows)",
+        f"({summary.tm_matched_rows}/{summary.total_rows} rows)\n"
+        f"  - Sofascore Nivel 1 advanced: {summary.adv_matched_rows} rows enriched "
+        f"(xG={summary.adv_xg_rows}, seasons={list(summary.adv_seasons)})",
         flush=True,
     )
 
@@ -637,12 +672,31 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Do not download Transfermarkt datasets if missing locally.",
     )
+    parser.add_argument(
+        "--skip-advanced",
+        action="store_true",
+        help="Skip Sofascore Nivel 1 advanced stats enrichment.",
+    )
+    parser.add_argument(
+        "--advanced-seasons",
+        type=str,
+        default=None,
+        help="Comma-separated seasons to enrich from _sofascore_advanced (e.g. '2026'). Default: all available.",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+
+    adv_seasons: set[int] | None = None
+    if args.advanced_seasons:
+        adv_seasons = {
+            int(part.strip())
+            for part in args.advanced_seasons.split(",")
+            if part.strip().isdigit()
+        }
 
     resolved_active = resolve_active_season(config_path=args.config, override=args.active_season)
     summary = build_gold_lake(
@@ -653,6 +707,8 @@ def main(argv: list[str] | None = None) -> int:
         skip_elo=args.skip_elo,
         skip_transfermarkt=args.skip_transfermarkt,
         transfermarkt_offline=args.transfermarkt_offline,
+        skip_advanced=args.skip_advanced,
+        advanced_seasons=adv_seasons,
     )
     print_quality_report(summary, active_season=resolved_active)
     return 0

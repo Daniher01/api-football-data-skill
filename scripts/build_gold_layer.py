@@ -76,6 +76,20 @@ GOLD_STANDARDIZED_METRICS: list[str] = [
     "availability_rate_pct_availability",
 ]
 
+OPTIONAL_ADVANCED_STANDARDIZED_METRICS: list[str] = [
+    "xg_p90_advanced",
+    "xa_p90_advanced",
+    "xg_xa_p90_advanced",
+    "big_chances_created_p90_advanced",
+    "accurate_long_balls_p90_advanced",
+    "accurate_crosses_p90_advanced",
+    "aerial_duels_won_p90_advanced",
+    "aerial_duels_won_pct_advanced",
+    "ground_duels_won_p90_advanced",
+    "ground_duels_won_pct_advanced",
+    "touches_p90_advanced",
+]
+
 
 @dataclass(frozen=True)
 class CohortStats:
@@ -193,11 +207,21 @@ def _gzip_file_atomic(src_path: Path, dst_gz_path: Path, compresslevel: int = 6)
     return dst_gz_path.stat().st_size
 
 
+def resolve_standardized_metrics(silver_header: list[str]) -> list[str]:
+    """Return core standardized metrics plus any optional advanced metrics present in Silver."""
+    header_set = set(silver_header)
+    metrics = list(GOLD_STANDARDIZED_METRICS)
+    for m in OPTIONAL_ADVANCED_STANDARDIZED_METRICS:
+        if m in header_set:
+            metrics.append(m)
+    return metrics
+
+
 def build_gold_columns(silver_header: list[str]) -> list[str]:
     """Build the ordered list of Gold output columns from the Silver header."""
     inv_cols = [inv_col for inv_col, _ in INVERTED_METRICS]
     z_pct_cols: list[str] = []
-    for metric in GOLD_STANDARDIZED_METRICS:
+    for metric in resolve_standardized_metrics(silver_header):
         z_pct_cols.extend(
             (
                 f"{metric}_z_league",
@@ -253,13 +277,14 @@ def build_gold_layer(
         idx_position = col_idx["position_identity"]
         idx_minutes = col_idx["minutes_participation"]
 
+        standardized_metrics = resolve_standardized_metrics(silver_header)
         inv_src_indices = [col_idx[src_col] for _, src_col in INVERTED_METRICS]
         metric_specs: list[tuple[int, bool]] = [
             (
                 col_idx[INVERTED_SOURCE_MAP[m]] if m in INVERTED_SOURCE_MAP else col_idx[m],
                 m in INVERTED_SOURCE_MAP,
             )
-            for m in GOLD_STANDARDIZED_METRICS
+            for m in standardized_metrics
         ]
         num_metrics = len(metric_specs)
 

@@ -1,0 +1,489 @@
+{
+  "description": "47 main leagues with Opta/Sofascore Nivel 1 advanced stats coverage (xG, xA, big chances, long balls, crosses, aerial/ground duels, touches).",
+  "phases": {
+    "A": [
+      2026
+    ],
+    "B": [
+      2025,
+      2024
+    ],
+    "C": [
+      2023,
+      2022,
+      2021
+    ]
+  },
+  "leagues": [
+    {
+      "af_league_id": 39,
+      "slug": "premier-league",
+      "af_league_name": "Premier League",
+      "country": "England",
+      "tier": "top_5_europe",
+      "sofascore_tournament_id": 17,
+      "sofascore_name": "Premier League",
+      "sofascore_category": "England"
+    },
+    {
+      "af_league_id": 140,
+      "slug": "la-liga",
+      "af_league_name": "La Liga",
+      "country": "Spain",
+      "tier": "top_5_europe",
+      "sofascore_tournament_id": 8,
+      "sofascore_name": "LaLiga",
+      "sofascore_category": "Spain"
+    },
+    {
+      "af_league_id": 135,
+      "slug": "serie-a",
+      "af_league_name": "Serie A",
+      "country": "Italy",
+      "tier": "top_5_europe",
+      "sofascore_tournament_id": 23,
+      "sofascore_name": "Serie A",
+      "sofascore_category": "Italy"
+    },
+    {
+      "af_league_id": 78,
+      "slug": "bundesliga",
+      "af_league_name": "Bundesliga",
+      "country": "Germany",
+      "tier": "top_5_europe",
+      "sofascore_tournament_id": 35,
+      "sofascore_name": "Bundesliga",
+      "sofascore_category": "Germany"
+    },
+    {
+      "af_league_id": 61,
+      "slug": "ligue-1",
+      "af_league_name": "Ligue 1",
+      "country": "France",
+      "tier": "top_5_europe",
+      "sofascore_tournament_id": 34,
+      "sofascore_name": "Ligue 1",
+      "sofascore_category": "France"
+    },
+    {
+      "af_league_id": 40,
+      "slug": "championship",
+      "af_league_name": "Championship",
+      "country": "England",
+      "tier": "second_div_top_5",
+      "sofascore_tournament_id": 18,
+      "sofascore_name": "Championship",
+      "sofascore_category": "England"
+    },
+    {
+      "af_league_id": 141,
+      "slug": "segunda-division",
+      "af_league_name": "Segunda División",
+      "country": "Spain",
+      "tier": "second_div_top_5",
+      "sofascore_tournament_id": 54,
+      "sofascore_name": "LaLiga 2",
+      "sofascore_category": "Spain"
+    },
+    {
+      "af_league_id": 136,
+      "slug": "serie-b",
+      "af_league_name": "Serie B",
+      "country": "Italy",
+      "tier": "second_div_top_5",
+      "sofascore_tournament_id": 53,
+      "sofascore_name": "Serie B",
+      "sofascore_category": "Italy"
+    },
+    {
+      "af_league_id": 79,
+      "slug": "2-bundesliga",
+      "af_league_name": "2. Bundesliga",
+      "country": "Germany",
+      "tier": "second_div_top_5",
+      "sofascore_tournament_id": 44,
+      "sofascore_name": "2. Bundesliga",
+      "sofascore_category": "Germany"
+    },
+    {
+      "af_league_id": 62,
+      "slug": "ligue-2",
+      "af_league_name": "Ligue 2",
+      "country": "France",
+      "tier": "second_div_top_5",
+      "sofascore_tournament_id": 182,
+      "sofascore_name": "Ligue 2",
+      "sofascore_category": "France"
+    },
+    {
+      "af_league_id": 94,
+      "slug": "primeira-liga",
+      "af_league_name": "Primeira Liga",
+      "country": "Portugal",
+      "tier": "europe_bridge",
+      "sofascore_tournament_id": 238,
+      "sofascore_name": "Liga Portugal Betclic",
+      "sofascore_category": "Portugal"
+    },
+    {
+      "af_league_id": 88,
+      "slug": "eredivisie",
+      "af_league_name": "Eredivisie",
+      "country": "Netherlands",
+      "tier": "europe_bridge",
+      "sofascore_tournament_id": 37,
+      "sofascore_name": "VriendenLoterij Eredivisie",
+      "sofascore_category": "Netherlands"
+    },
+    {
+      "af_league_id": 144,
+      "slug": "jupiler-pro-league",
+      "af_league_name": "Jupiler Pro League",
+      "country": "Belgium",
+      "tier": "europe_bridge",
+      "sofascore_tournament_id": 38,
+      "sofascore_name": "Pro League",
+      "sofascore_category": "Belgium"
+    },
+    {
+      "af_league_id": 179,
+      "slug": "premiership",
+      "af_league_name": "Premiership",
+      "country": "Scotland",
+      "tier": "europe_bridge",
+      "sofascore_tournament_id": 36,
+      "sofascore_name": "Scottish Premiership",
+      "sofascore_category": "Scotland"
+    },
+    {
+      "af_league_id": 203,
+      "slug": "super-lig",
+      "af_league_name": "Süper Lig",
+      "country": "Turkey",
+      "tier": "europe_bridge",
+      "sofascore_tournament_id": 52,
+      "sofascore_name": "Trendyol Süper Lig",
+      "sofascore_category": "Turkey"
+    },
+    {
+      "af_league_id": 218,
+      "slug": "bundesliga",
+      "af_league_name": "Bundesliga",
+      "country": "Austria",
+      "tier": "europe_bridge",
+      "sofascore_tournament_id": 45,
+      "sofascore_name": "Austrian Bundesliga",
+      "sofascore_category": "Austria"
+    },
+    {
+      "af_league_id": 207,
+      "slug": "super-league",
+      "af_league_name": "Super League",
+      "country": "Switzerland",
+      "tier": "europe_bridge",
+      "sofascore_tournament_id": 215,
+      "sofascore_name": "Swiss Super League",
+      "sofascore_category": "Switzerland"
+    },
+    {
+      "af_league_id": 119,
+      "slug": "superliga",
+      "af_league_name": "Superliga",
+      "country": "Denmark",
+      "tier": "europe_bridge",
+      "sofascore_tournament_id": 39,
+      "sofascore_name": "Danish Superliga",
+      "sofascore_category": "Denmark"
+    },
+    {
+      "af_league_id": 103,
+      "slug": "eliteserien",
+      "af_league_name": "Eliteserien",
+      "country": "Norway",
+      "tier": "europe_bridge",
+      "sofascore_tournament_id": 20,
+      "sofascore_name": "Eliteserien",
+      "sofascore_category": "Norway"
+    },
+    {
+      "af_league_id": 89,
+      "slug": "eerste-divisie",
+      "af_league_name": "Eerste Divisie",
+      "country": "Netherlands",
+      "tier": "europe_bridge_second",
+      "sofascore_tournament_id": 131,
+      "sofascore_name": "Eerste Divisie",
+      "sofascore_category": "Netherlands"
+    },
+    {
+      "af_league_id": 95,
+      "slug": "segunda-liga",
+      "af_league_name": "Segunda Liga",
+      "country": "Portugal",
+      "tier": "europe_bridge_second",
+      "sofascore_tournament_id": 239,
+      "sofascore_name": "Liga Portugal 2",
+      "sofascore_category": "Portugal"
+    },
+    {
+      "af_league_id": 41,
+      "slug": "league-one",
+      "af_league_name": "League One",
+      "country": "England",
+      "tier": "europe_bridge_second",
+      "sofascore_tournament_id": 24,
+      "sofascore_name": "League One",
+      "sofascore_category": "England"
+    },
+    {
+      "af_league_id": 197,
+      "slug": "super-league-1",
+      "af_league_name": "Super League 1",
+      "country": "Greece",
+      "tier": "europe_secondary",
+      "sofascore_tournament_id": 185,
+      "sofascore_name": "Stoiximan Super League",
+      "sofascore_category": "Greece"
+    },
+    {
+      "af_league_id": 210,
+      "slug": "hnl",
+      "af_league_name": "HNL",
+      "country": "Croatia",
+      "tier": "europe_secondary",
+      "sofascore_tournament_id": 170,
+      "sofascore_name": "HNL",
+      "sofascore_category": "Croatia"
+    },
+    {
+      "af_league_id": 106,
+      "slug": "ekstraklasa",
+      "af_league_name": "Ekstraklasa",
+      "country": "Poland",
+      "tier": "europe_secondary",
+      "sofascore_tournament_id": 202,
+      "sofascore_name": "Ekstraklasa",
+      "sofascore_category": "Poland"
+    },
+    {
+      "af_league_id": 345,
+      "slug": "czech-liga",
+      "af_league_name": "Czech Liga",
+      "country": "Czech-Republic",
+      "tier": "europe_secondary",
+      "sofascore_tournament_id": 172,
+      "sofascore_name": "Czech First League",
+      "sofascore_category": "Czech Republic"
+    },
+    {
+      "af_league_id": 286,
+      "slug": "super-liga",
+      "af_league_name": "Super Liga",
+      "country": "Serbia",
+      "tier": "europe_secondary",
+      "sofascore_tournament_id": 210,
+      "sofascore_name": "Mozzart Bet Superliga",
+      "sofascore_category": "Serbia"
+    },
+    {
+      "af_league_id": 283,
+      "slug": "liga-i",
+      "af_league_name": "Liga I",
+      "country": "Romania",
+      "tier": "europe_secondary",
+      "sofascore_tournament_id": 152,
+      "sofascore_name": "SuperLiga României",
+      "sofascore_category": "Romania"
+    },
+    {
+      "af_league_id": 113,
+      "slug": "allsvenskan",
+      "af_league_name": "Allsvenskan",
+      "country": "Sweden",
+      "tier": "europe_secondary",
+      "sofascore_tournament_id": 40,
+      "sofascore_name": "Allsvenskan",
+      "sofascore_category": "Sweden"
+    },
+    {
+      "af_league_id": 71,
+      "slug": "serie-a",
+      "af_league_name": "Serie A",
+      "country": "Brazil",
+      "tier": "south_america",
+      "sofascore_tournament_id": 325,
+      "sofascore_name": "Campeonato Brasileiro Série A",
+      "sofascore_category": "Brazil"
+    },
+    {
+      "af_league_id": 72,
+      "slug": "serie-b",
+      "af_league_name": "Serie B",
+      "country": "Brazil",
+      "tier": "south_america",
+      "sofascore_tournament_id": 390,
+      "sofascore_name": "Brasileirão Série B",
+      "sofascore_category": "Brazil"
+    },
+    {
+      "af_league_id": 128,
+      "slug": "liga-profesional-argentina",
+      "af_league_name": "Liga Profesional Argentina",
+      "country": "Argentina",
+      "tier": "south_america",
+      "sofascore_tournament_id": 155,
+      "sofascore_name": "Liga Profesional de Fútbol",
+      "sofascore_category": "Argentina"
+    },
+    {
+      "af_league_id": 239,
+      "slug": "primera-a",
+      "af_league_name": "Primera A",
+      "country": "Colombia",
+      "tier": "south_america",
+      "sofascore_tournament_id": 11539,
+      "sofascore_name": "Primera A",
+      "sofascore_category": "Colombia"
+    },
+    {
+      "af_league_id": 265,
+      "slug": "primera-division",
+      "af_league_name": "Primera División",
+      "country": "Chile",
+      "tier": "south_america",
+      "sofascore_tournament_id": 11653,
+      "sofascore_name": "Liga de Primera",
+      "sofascore_category": "Chile"
+    },
+    {
+      "af_league_id": 242,
+      "slug": "liga-pro",
+      "af_league_name": "Liga Pro",
+      "country": "Ecuador",
+      "tier": "south_america",
+      "sofascore_tournament_id": 240,
+      "sofascore_name": "LigaPro Serie A",
+      "sofascore_category": "Ecuador"
+    },
+    {
+      "af_league_id": 281,
+      "slug": "primera-division",
+      "af_league_name": "Primera División",
+      "country": "Peru",
+      "tier": "south_america",
+      "sofascore_tournament_id": 406,
+      "sofascore_name": "Liga 1 Te Apuesto",
+      "sofascore_category": "Peru"
+    },
+    {
+      "af_league_id": 253,
+      "slug": "major-league-soccer",
+      "af_league_name": "Major League Soccer",
+      "country": "USA",
+      "tier": "north_america",
+      "sofascore_tournament_id": 242,
+      "sofascore_name": "MLS",
+      "sofascore_category": "USA"
+    },
+    {
+      "af_league_id": 262,
+      "slug": "liga-mx",
+      "af_league_name": "Liga MX",
+      "country": "Mexico",
+      "tier": "north_america",
+      "sofascore_tournament_id": 11621,
+      "sofascore_name": "Liga MX, Apertura",
+      "sofascore_category": "Mexico"
+    },
+    {
+      "af_league_id": 98,
+      "slug": "j1-league",
+      "af_league_name": "J1 League",
+      "country": "Japan",
+      "tier": "asia",
+      "sofascore_tournament_id": 196,
+      "sofascore_name": "J1 League",
+      "sofascore_category": "Japan"
+    },
+    {
+      "af_league_id": 307,
+      "slug": "pro-league",
+      "af_league_name": "Pro League",
+      "country": "Saudi-Arabia",
+      "tier": "asia",
+      "sofascore_tournament_id": 955,
+      "sofascore_name": "Saudi Pro League",
+      "sofascore_category": "Saudi Arabia"
+    },
+    {
+      "af_league_id": 292,
+      "slug": "k-league-1",
+      "af_league_name": "K League 1",
+      "country": "South-Korea",
+      "tier": "asia",
+      "sofascore_tournament_id": 410,
+      "sofascore_name": "K League 1",
+      "sofascore_category": "South Korea"
+    },
+    {
+      "af_league_id": 188,
+      "slug": "a-league",
+      "af_league_name": "A-League",
+      "country": "Australia",
+      "tier": "asia",
+      "sofascore_tournament_id": 136,
+      "sofascore_name": "A-League Men",
+      "sofascore_category": "Australia"
+    },
+    {
+      "af_league_id": 2,
+      "slug": "uefa-champions-league",
+      "af_league_name": "UEFA Champions League",
+      "country": "World",
+      "tier": "continental_cups",
+      "sofascore_tournament_id": 7,
+      "sofascore_name": "UEFA Champions League",
+      "sofascore_category": "Europe"
+    },
+    {
+      "af_league_id": 3,
+      "slug": "uefa-europa-league",
+      "af_league_name": "UEFA Europa League",
+      "country": "World",
+      "tier": "continental_cups",
+      "sofascore_tournament_id": 679,
+      "sofascore_name": "UEFA Europa League",
+      "sofascore_category": "Europe"
+    },
+    {
+      "af_league_id": 848,
+      "slug": "uefa-europa-conference-league",
+      "af_league_name": "UEFA Europa Conference League",
+      "country": "World",
+      "tier": "continental_cups",
+      "sofascore_tournament_id": 17015,
+      "sofascore_name": "UEFA Conference League",
+      "sofascore_category": "Europe"
+    },
+    {
+      "af_league_id": 13,
+      "slug": "conmebol-libertadores",
+      "af_league_name": "CONMEBOL Libertadores",
+      "country": "World",
+      "tier": "continental_cups",
+      "sofascore_tournament_id": 384,
+      "sofascore_name": "CONMEBOL Libertadores",
+      "sofascore_category": "South America"
+    },
+    {
+      "af_league_id": 11,
+      "slug": "conmebol-sudamericana",
+      "af_league_name": "CONMEBOL Sudamericana",
+      "country": "World",
+      "tier": "continental_cups",
+      "sofascore_tournament_id": 480,
+      "sofascore_name": "CONMEBOL Sudamericana",
+      "sofascore_category": "South America"
+    }
+  ]
+}
