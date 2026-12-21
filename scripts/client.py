@@ -427,3 +427,15 @@ class ApiFootballClient:
     def get_team_transfers(self, team_id: int) -> dict[str, Any]:
         """Fetch raw /transfers?team=<team_id> payload."""
         return self.get("/transfers", {"team": int(team_id)})
+
+    def get_league_teams(self, league_id: int, season: int) -> dict[str, Any]:
+        """Fetch raw /teams?league=<league_id>&season=<season> payload."""
+        return self.get("/teams", {"league": int(league_id), "season": int(season)})
+
+    def get_team_squad(self, team_id: int) -> dict[str, Any]:
+        """Fetch raw /players/squads?team=<team_id> payload (current squad)."""
+        return self.get("/players/squads", {"team": int(team_id)})
+
+    def get_coach_trophies(self, coach_id: int) -> dict[str, Any]:
+        """Fetch raw /trophies?coach=<coach_id> payload (full career trophies)."""
+        return self.get("/trophies", {"coach": int(coach_id)})
